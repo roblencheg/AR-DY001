@@ -7,7 +7,7 @@ import android.graphics.Path;
 import android.view.View;
 
 final class HeaderIcon extends View {
-    enum Kind { WIFI, BLUETOOTH, SETTINGS, PLAY }
+    enum Kind { WIFI, BLUETOOTH, SETTINGS, PLAY, WALLPAPER, SEARCH }
 
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Path path = new Path();
@@ -17,7 +17,7 @@ final class HeaderIcon extends View {
     HeaderIcon(Context context, Kind kind) {
         super(context);
         this.kind = kind;
-        this.active = kind == Kind.SETTINGS;
+        this.active = kind == Kind.SETTINGS || kind == Kind.SEARCH || kind == Kind.WALLPAPER;
     }
 
     void setActive(boolean active, String description) {
@@ -56,6 +56,13 @@ final class HeaderIcon extends View {
                 break;
             case PLAY:
                 play(canvas);
+                break;
+            case WALLPAPER:
+                wallpaper(canvas);
+                break;
+            case SEARCH:
+                canvas.drawCircle(10.2f, 10.2f, 5.6f, paint);
+                canvas.drawLine(14.5f, 14.5f, 20f, 20f, paint);
                 break;
         }
         canvas.restore();
@@ -101,6 +108,18 @@ final class HeaderIcon extends View {
             }
         }
         path.close();
+        canvas.drawPath(path, paint);
+    }
+
+    private void wallpaper(Canvas canvas) {
+        canvas.drawRoundRect(2.5f, 4.5f, 21.5f, 19.5f, 2.8f, 2.8f, paint);
+        canvas.drawCircle(15.8f, 9.2f, 1.3f, paint);
+        path.reset();
+        path.moveTo(4, 17.5f);
+        path.lineTo(9, 12.5f);
+        path.lineTo(13, 16.3f);
+        path.lineTo(16.5f, 14f);
+        path.lineTo(20, 17.2f);
         canvas.drawPath(path, paint);
     }
 

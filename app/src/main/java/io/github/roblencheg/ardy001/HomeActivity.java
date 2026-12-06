@@ -15,6 +15,7 @@ import android.content.pm.ResolveInfo;
 import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.graphics.Typeface;
+import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.StateListDrawable;
 import android.net.ConnectivityManager;
@@ -26,7 +27,9 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.provider.Settings;
+import android.text.Editable;
 import android.text.TextUtils;
+import android.text.TextWatcher;
 import android.text.format.DateFormat;
 import android.view.Gravity;
 import android.view.WindowManager;
@@ -51,6 +54,7 @@ import java.util.EnumMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ExecutorService;
@@ -78,7 +82,14 @@ public final class HomeActivity extends Activity {
     private static final int DEFAULT_COLUMNS = 5;
     private static final int HOME_ROLE_REQUEST = 8;
     private static final int WALLPAPER_REQUEST = 9;
-    private static final String[] WALLPAPER_NAMES = {"Тёмный", "Графит", "Сумерки", "Лес"};
+    private static final int VIDEO_WALLPAPER_REQUEST = 10;
+    private static final int PHOTO = -1;
+    private static final int VIDEO = -2;
+    private static final int DEFAULT_WALLPAPER = 4;
+    private static final int DENALI = 7;
+    private static final String[] WALLPAPER_NAMES = {
+            "Тёмный", "Графит", "Сумерки", "Лес", "Северное сияние", "Тёплый горизонт", "Морская дымка", "Денали"
+    };
     private static final int[][] WALLPAPER_COLORS = {
             {BACKGROUND, BACKGROUND}, {0xff242832, 0xff0d1016},
             {0xff242742, 0xff101523}, {0xff1a302b, 0xff0d1516}
@@ -87,7 +98,9 @@ public final class HomeActivity extends Activity {
     private static final String[] DIM_LEVELS = {"Слабое", "Среднее", "Сильное"};
     private static final int[] ICON_LIMIT_DP = {70, 96, 123};
     private static final float[] ICON_RELATIVE_SIZE = {.47f, .59f, .67f};
-    private static final int[] PHOTO_DARKNESS = {83, 132, 179};
+    private static final int[] PHOTO_DARKNESS = {55, 96, 155};
+    private static final String[] DOCK_OPACITY = {"Прозрачная", "Полупрозрачная", "Плотная"};
+    private static final int[] DOCK_ALPHA = {65, 156, 226};
     private static final String[] PALETTE_NAMES = {
             "Графит", "Синий", "Зелёный", "Сливовый", "Бордовый", "Песочный"
     };
@@ -105,6 +118,13 @@ public final class HomeActivity extends Activity {
     private final ExecutorService wallpaperExecutor = Executors.newSingleThreadExecutor();
     private WallpaperStore wallpaperStore;
     private Bitmap wallpaper;
+    private Bitmap videoPoster;
+    private boolean loadingVideoPoster;
+    private boolean resumed;
+    private AmbienceView ambienceView;
+    private VideoWallpaperView videoView;
+    private TextView focusedTitle;
+    private String searchText = "";
     private boolean loadingWallpaper;
     private boolean importingWallpaper;
     private int wallpaperSelectionRevision;
@@ -134,6 +154,7 @@ public final class HomeActivity extends Activity {
 
     @Override public void onResume() {
         super.onResume();
+        resumed = true;
         if (restoreTileId != null) {
             List<Tile> tiles = tilesFor(installedApps(), true);
             int index = indexOfTile(tiles, restoreTileId);
@@ -149,6 +170,7 @@ public final class HomeActivity extends Activity {
             renderSettings();
         }
         loadWallpaper();
+        updateWallpaperMotion();
         statusHandler.removeCallbacks(statusRefresh);
         statusHandler.post(statusRefresh);
     }
@@ -168,7 +190,9 @@ public final class HomeActivity extends Activity {
             }
             return;
         }
-        if (page == Page.POSITION) {
+        if (page == Page.SEARCH) {
+            showPage(Page.HOME);
+        } else if (page == Page.POSITION) {
             showPage(Page.TILE);
         } else if (page == Page.TILE) {
             showPage(tileReturn);
@@ -180,6 +204,8 @@ public final class HomeActivity extends Activity {
     }
 
     @Override protected void onPause() {
+        resumed = false;
+        updateWallpaperMotion();
         statusHandler.removeCallbacks(statusRefresh);
         super.onPause();
     }
@@ -201,6 +227,7 @@ public final class HomeActivity extends Activity {
 
     private void showPage(Page next) {
         page = next;
+        updateWallpaperMotion();
         renderCurrent();
     }
 
@@ -215,46 +242,81 @@ public final class HomeActivity extends Activity {
 
     private void render(List<AppEntry> apps) {
         appSnapshot = apps.toString();
+        releaseWallpaperViews();
         FrameLayout root = new FrameLayout(this);
-        applyWallpaper(root);
+        applyWallpaper(root, true);
 
         LinearLayout shell = column();
         root.addView(shell, new FrameLayout.LayoutParams(-1, -1));
         int available = getResources().getConfiguration().screenWidthDp;
-        int inset = available < 700 ? 20 : 30;
-        shell.setPadding(dp(inset), dp(16), dp(inset), dp(12));
-        shell.addView(buildHeader(), new LinearLayout.LayoutParams(-1, dp(49)));
+        int height = getResources().getConfiguration().screenHeightDp;
+        int inset = available < 700 ? 22 : 36;
+        int headerHeight = height < 400 ? 72 : 93;
+        shell.setPadding(dp(inset), dp(12), dp(inset), 0);
+        shell.addView(buildHeader(), new LinearLayout.LayoutParams(-1, dp(headerHeight)));
 
         scroll = new ScrollView(this);
         scroll.setVerticalScrollBarEnabled(false);
         scroll.setClipToPadding(false);
-        scroll.setPadding(0, dp(14), 0, dp(16));
+        scroll.setPadding(0, 0, 0, dp(18));
         shell.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
         LinearLayout grid = column();
+        grid.setClipChildren(false);
         scroll.addView(grid, new ScrollView.LayoutParams(-1, -2));
 
         List<Tile> tiles = tilesFor(apps, false);
         int width = dp(Math.max(1, available - inset * 2));
-        int space = dp(10);
+        int space = dp(12);
         int columns = preferences.getInt("grid_columns", DEFAULT_COLUMNS);
-        int tileSize = Math.max(1, (width - (columns - 1) * space) / columns);
+        boolean banners = preferences.getBoolean("wide_tiles", true);
+        int tileWidth = Math.max(1, (width - 2 * space - (columns - 1) * space) / columns);
+        int tileHeight = banners ? Math.round(tileWidth * .5625f) : tileWidth;
+        int stageHeight = Math.min(dp((int) (height * .59f)),
+                dp(height) - tileHeight - dp(38));
+        View stage = new View(this);
+        grid.addView(stage, new LinearLayout.LayoutParams(1,
+                Math.max(dp(14), stageHeight - dp(headerHeight + 54))));
+
+        focusedTitle = label(tiles.isEmpty() ? "" : tileTitle(tiles.get(0)), 26, TEXT, true);
+        focusedTitle.setSingleLine(true);
+        focusedTitle.setEllipsize(TextUtils.TruncateAt.END);
+        focusedTitle.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        if (!tiles.isEmpty()) {
+            LinearLayout.LayoutParams titlePosition = new LinearLayout.LayoutParams(-1, dp(39));
+            titlePosition.leftMargin = space;
+            grid.addView(focusedTitle, titlePosition);
+        }
+
         for (int first = 0; first < tiles.size(); first += columns) {
             LinearLayout line = row();
+            line.setClipChildren(false);
+            line.setClipToPadding(false);
+            line.setPadding(space, dp(9), space, dp(9));
+            if (first == 0) {
+                int alpha = DOCK_ALPHA[preferences.getInt("dock_opacity", 1)];
+                line.setBackground(surface(Color.argb(alpha, 8, 12, 19), 0x35dbe6f5, 23));
+            }
             for (int i = first; i < Math.min(first + columns, tiles.size()); i++) {
                 Tile tile = tiles.get(i);
-                LinearLayout.LayoutParams position = new LinearLayout.LayoutParams(tileSize, tileSize);
-                position.bottomMargin = space;
+                LinearLayout.LayoutParams position = new LinearLayout.LayoutParams(tileWidth, tileHeight);
                 if (i > first) {
                     position.leftMargin = space;
                 }
-                line.addView(buildTile(tile, tileSize), position);
+                line.addView(buildTile(tile, tileWidth, tileHeight, banners), position);
             }
-            grid.addView(line, new LinearLayout.LayoutParams(-1, -2));
+            LinearLayout.LayoutParams linePosition = new LinearLayout.LayoutParams(-1, -2);
+            linePosition.bottomMargin = first == 0 ? dp(9) : 0;
+            grid.addView(line, linePosition);
         }
+
         String restoreTile = focusedTile;
         setContentView(root);
         refreshConnectivity();
+        updateWallpaperMotion();
         grid.post(() -> {
+            if (page != Page.HOME || !grid.isAttachedToWindow()) {
+                return;
+            }
             View selection = shell.findViewWithTag(restoreTile);
             if (selection == null && !tiles.isEmpty()) {
                 selection = shell.findViewWithTag(tiles.get(0).id);
@@ -272,22 +334,38 @@ public final class HomeActivity extends Activity {
         LinearLayout header = row();
         header.setGravity(Gravity.CENTER_VERTICAL);
 
+        LinearLayout time = column();
+        TextClock clock = new TextClock(this);
+        Locale locale = getResources().getConfiguration().getLocales().get(0);
+        clock.setFormat12Hour(DateFormat.getBestDateTimePattern(locale, "hm"));
+        clock.setFormat24Hour("HH:mm");
+        clock.setTextColor(TEXT);
+        clock.setTextSize(41);
+        clock.setIncludeFontPadding(false);
+        clock.setTypeface(Typeface.create("sans-serif-light", Typeface.NORMAL));
+        time.addView(clock);
+        TextClock date = new TextClock(this);
+        String format = DateFormat.getBestDateTimePattern(locale, "EEEE d MMM");
+        date.setFormat12Hour(format);
+        date.setFormat24Hour(format);
+        date.setTextColor(0xffcbd6e5);
+        date.setTextSize(14);
+        date.setIncludeFontPadding(false);
+        time.addView(date);
+        LinearLayout.LayoutParams timePosition = new LinearLayout.LayoutParams(-2, -2);
+        timePosition.rightMargin = dp(12);
+        header.addView(time, timePosition);
+
         wifiIcon = headerIcon(header, "wifi", "Wi-Fi", HeaderIcon.Kind.WIFI,
                 () -> openSystemSettings(Settings.ACTION_WIFI_SETTINGS));
         bluetoothIcon = headerIcon(header, "bluetooth", "Bluetooth", HeaderIcon.Kind.BLUETOOTH,
                 this::openBluetooth);
         header.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1));
-
-        TextClock clock = new TextClock(this);
-        clock.setFormat12Hour(DateFormat.getBestDateTimePattern(getResources()
-                .getConfiguration().getLocales().get(0), "hm"));
-        clock.setFormat24Hour("HH:mm");
-        clock.setTextColor(TEXT);
-        clock.setTextSize(25);
-        clock.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
-        LinearLayout.LayoutParams clockPosition = new LinearLayout.LayoutParams(-2, -2);
-        clockPosition.rightMargin = dp(10);
-        header.addView(clock, clockPosition);
+        headerIcon(header, "wallpapers", "Обои", HeaderIcon.Kind.WALLPAPER, () -> showPage(Page.WALLPAPER));
+        headerIcon(header, "search", "Поиск приложений", HeaderIcon.Kind.SEARCH, () -> {
+            searchText = "";
+            showPage(Page.SEARCH);
+        });
         headerIcon(header, "settings", "Настройки", HeaderIcon.Kind.SETTINGS, this::showSettings);
         return header;
     }
@@ -304,8 +382,10 @@ public final class HomeActivity extends Activity {
                 focusedTile = tag;
             }
         });
-        icon.setBackground(selectableSurface(BACKGROUND, 13));
-        parent.addView(icon, new LinearLayout.LayoutParams(dp(45), dp(43)));
+        icon.setBackground(selectableSurface(0x75101722, 18));
+        LinearLayout.LayoutParams position = new LinearLayout.LayoutParams(dp(42), dp(40));
+        position.leftMargin = dp(6);
+        parent.addView(icon, position);
         return icon;
     }
 
@@ -390,63 +470,109 @@ public final class HomeActivity extends Activity {
         return tiles;
     }
 
-    private LinearLayout buildTile(Tile tile, int size) {
+    private LinearLayout buildTile(Tile tile, int width, int height, boolean wide) {
         String title = tileTitle(tile);
-        LinearLayout card = column();
+        boolean monogram = preferences.getBoolean("monogram:" + tile.id, false);
+        boolean labels = preferences.getBoolean("show_labels", true);
+        LinearLayout card = wide ? row() : column();
         card.setTag(tile.id);
         card.setContentDescription(title);
         card.setFocusable(true);
         card.setGravity(Gravity.CENTER);
-        card.setPadding(dp(7), dp(5), dp(7), dp(5));
+
         int defaultColor = tile.app == null ? 4 : 0;
         int palette = preferences.getInt("color:" + tile.id, defaultColor);
-        card.setBackground(selectableSurface(PALETTE[palette], 17));
-        card.setOnClickListener(v -> {
-            if (tile.app == null) {
-                openSmartTube();
+        Drawable banner = wide && !monogram && palette == 0
+                && title.equals(tile.title) ? appBanner(tile) : null;
+        if (banner != null) {
+            card.setBackground(surface(PALETTE[palette], Color.TRANSPARENT, 15));
+            card.setClipToOutline(true);
+            card.setForeground(tileFocus());
+            ImageView image = new ImageView(this);
+            image.setImageDrawable(banner);
+            image.setScaleType(ImageView.ScaleType.CENTER_CROP);
+            card.addView(image, new LinearLayout.LayoutParams(-1, -1));
+        } else {
+            card.setPadding(dp(9), dp(5), dp(9), dp(5));
+            card.setBackground(selectableSurface(PALETTE[palette], 15));
+            int iconSize = preferences.getInt("icon_size", 1);
+            int artSize = Math.min(dp(ICON_LIMIT_DP[iconSize]),
+                    Math.round(Math.min(width, height) * ICON_RELATIVE_SIZE[iconSize]));
+            View art;
+            if (monogram) {
+                TextView letter = label(title.substring(0, title.offsetByCodePoints(0, 1)), 44, TEXT, true);
+                letter.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, artSize * .59f);
+                letter.setGravity(Gravity.CENTER);
+                art = letter;
+            } else if (tile.app == null) {
+                HeaderIcon play = new HeaderIcon(this, HeaderIcon.Kind.PLAY);
+                play.setActive(true, null);
+                art = play;
             } else {
-                openApp(tile.app.packageName, tile.app.component);
+                ImageView image = new ImageView(this);
+                image.setImageDrawable(tile.app.info.loadIcon(getPackageManager()));
+                image.setScaleType(ImageView.ScaleType.FIT_CENTER);
+                art = image;
             }
-        });
+            card.addView(art, new LinearLayout.LayoutParams(artSize, artSize));
+            if (labels) {
+                TextView name = label(title, wide ? 16 : 15, TEXT, true);
+                name.setGravity(wide ? Gravity.CENTER_VERTICAL : Gravity.CENTER);
+                name.setMaxLines(wide ? 2 : 1);
+                name.setEllipsize(TextUtils.TruncateAt.END);
+                LinearLayout.LayoutParams namePosition = new LinearLayout.LayoutParams(
+                        wide ? -2 : -1, -2);
+                if (wide) {
+                    namePosition.leftMargin = dp(8);
+                } else {
+                    namePosition.topMargin = dp(7);
+                }
+                card.addView(name, namePosition);
+            }
+        }
+        card.setOnClickListener(v -> openTile(tile));
         card.setOnLongClickListener(v -> {
             editTile(tile);
             return true;
         });
         card.setOnFocusChangeListener((v, focused) -> {
-            if (focused) {
+            if (focused && page == Page.HOME) {
                 focusedTile = tile.id;
+                focusedTitle.setText(title);
             }
+            v.setTranslationZ(focused ? dp(4) : 0);
+            v.animate().scaleX(focused ? 1.035f : 1f).scaleY(focused ? 1.035f : 1f)
+                    .setDuration(125).start();
         });
-
-        int iconSize = preferences.getInt("icon_size", 1);
-        int artSize = Math.min(dp(ICON_LIMIT_DP[iconSize]),
-                Math.round(size * ICON_RELATIVE_SIZE[iconSize]));
-        if (preferences.getBoolean("monogram:" + tile.id, false)) {
-            TextView letter = label(title.substring(0, title.offsetByCodePoints(0, 1)), 44, TEXT, true);
-            letter.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, artSize * .59f);
-            letter.setGravity(Gravity.CENTER);
-            card.addView(letter, new LinearLayout.LayoutParams(artSize, artSize));
-        } else if (tile.app == null) {
-            HeaderIcon play = new HeaderIcon(this, HeaderIcon.Kind.PLAY);
-            play.setActive(true, null);
-            card.addView(play, new LinearLayout.LayoutParams(artSize, artSize));
-        } else {
-            ImageView image = new ImageView(this);
-            image.setImageDrawable(tile.app.info.loadIcon(getPackageManager()));
-            image.setScaleType(ImageView.ScaleType.FIT_CENTER);
-            card.addView(image, new LinearLayout.LayoutParams(artSize, artSize));
-        }
-
-        if (preferences.getBoolean("show_labels", true)) {
-            TextView name = label(title, 16, TEXT, true);
-            name.setGravity(Gravity.CENTER);
-            name.setSingleLine(true);
-            name.setEllipsize(TextUtils.TruncateAt.END);
-            LinearLayout.LayoutParams namePosition = new LinearLayout.LayoutParams(-1, -2);
-            namePosition.topMargin = dp(7);
-            card.addView(name, namePosition);
-        }
         return card;
+    }
+
+    private StateListDrawable tileFocus() {
+        StateListDrawable states = new StateListDrawable();
+        states.addState(new int[]{android.R.attr.state_focused}, surface(Color.TRANSPARENT, FOCUS, 15));
+        states.addState(new int[0], surface(Color.TRANSPARENT, Color.TRANSPARENT, 15));
+        return states;
+    }
+
+    private Drawable appBanner(Tile tile) {
+        if (tile.app == null) {
+            return null;
+        }
+        try {
+            PackageManager manager = getPackageManager();
+            Drawable banner = tile.app.info.activityInfo.loadBanner(manager);
+            return banner != null ? banner : tile.app.info.activityInfo.applicationInfo.loadBanner(manager);
+        } catch (RuntimeException error) {
+            return null;
+        }
+    }
+
+    private void openTile(Tile tile) {
+        if (tile.app == null) {
+            openSmartTube();
+        } else {
+            openApp(tile.app.packageName, tile.app.component);
+        }
     }
 
     private String tileTitle(Tile tile) {
@@ -608,7 +734,9 @@ public final class HomeActivity extends Activity {
     }
 
     private void renderSettings() {
+        releaseWallpaperViews();
         scroll = null;
+        focusedTitle = null;
         wifiIcon = null;
         bluetoothIcon = null;
         if ((page == Page.TILE || page == Page.POSITION) && selectedTile == null) {
@@ -656,9 +784,10 @@ public final class HomeActivity extends Activity {
                 return;
             }
             View target = lastFocus == null ? null : rows.findViewWithTag(lastFocus);
-            for (int i = 0; target == null && i < rows.getChildCount(); i++) {
-                if (rows.getChildAt(i).isFocusable()) {
-                    target = rows.getChildAt(i);
+            if (target == null) {
+                List<View> candidates = rows.getFocusables(View.FOCUS_FORWARD);
+                if (!candidates.isEmpty()) {
+                    target = candidates.get(0);
                 }
             }
             if (target == null || !target.requestFocus()) {
@@ -698,6 +827,9 @@ public final class HomeActivity extends Activity {
                 break;
             case APPEARANCE:
                 addAppearance(rows);
+                break;
+            case SEARCH:
+                addSearch(rows);
                 break;
             case WALLPAPER:
                 addWallpaperSettings(rows);
@@ -807,11 +939,60 @@ public final class HomeActivity extends Activity {
         }
     }
 
+    private void addSearch(LinearLayout rows) {
+        EditText query = new EditText(this);
+        query.setTag("query");
+        query.setSingleLine(true);
+        query.setHint("Название приложения");
+        query.setTextColor(TEXT);
+        query.setHintTextColor(MUTED);
+        query.setText(searchText);
+        query.setTextSize(18);
+        query.setPadding(dp(13), 0, dp(13), 0);
+        query.setBackground(selectableSurface(SURFACE, 13));
+        LinearLayout.LayoutParams position = new LinearLayout.LayoutParams(-1, dp(52));
+        position.bottomMargin = dp(10);
+        rows.addView(query, position);
+        LinearLayout results = column();
+        rows.addView(results);
+        List<Tile> apps = tilesFor(installedApps(), false);
+        Runnable update = () -> {
+            results.removeAllViews();
+            String filter = searchText.trim().toLowerCase(Locale.ROOT);
+            for (Tile app : apps) {
+                String title = tileTitle(app);
+                if (title.toLowerCase(Locale.ROOT).contains(filter)) {
+                    preference(results, app.id, title, null, () -> openTile(app));
+                }
+            }
+            if (results.getChildCount() == 0) {
+                results.addView(label("Приложения не найдены", 15, MUTED, false));
+            }
+        };
+        query.addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence value, int start, int count, int after) {}
+            @Override public void onTextChanged(CharSequence value, int start, int before, int count) {
+                searchText = value.toString();
+                update.run();
+            }
+            @Override public void afterTextChanged(Editable value) {}
+        });
+        update.run();
+    }
+
     private void addAppearance(LinearLayout rows) {
         int columns = preferences.getInt("grid_columns", DEFAULT_COLUMNS);
         preference(rows, "columns", "Плиток в ряду", Integer.toString(columns),
                 () -> choose("Плиток в ряду", new String[]{"4", "5", "6", "7"}, columns - 4,
                         index -> preferences.edit().putInt("grid_columns", index + 4).apply()));
+        boolean wide = preferences.getBoolean("wide_tiles", true);
+        preference(rows, "shape", "Форма плиток", wide ? "ТВ‑баннеры" : "Квадратные",
+                () -> choose("Форма плиток", new String[]{"ТВ‑баннеры", "Квадратные"}, wide ? 0 : 1,
+                        index -> preferences.edit().putBoolean("wide_tiles", index == 0).apply()));
+        int opacity = preferences.getInt("dock_opacity", 1);
+        preference(rows, "dock", "Панель приложений", DOCK_OPACITY[opacity],
+                () -> choose("Панель приложений", DOCK_OPACITY, opacity,
+                        index -> preferences.edit().putInt("dock_opacity", index).apply()));
         int size = preferences.getInt("icon_size", 1);
         preference(rows, "icon-size", "Размер значков", ICON_SIZES[size],
                 () -> choose("Размер значков", ICON_SIZES, size,
@@ -834,117 +1015,248 @@ public final class HomeActivity extends Activity {
 
     private void addWallpaperSettings(LinearLayout rows) {
         FrameLayout preview = new FrameLayout(this);
-        applyWallpaper(preview);
+        applyWallpaper(preview, false);
         preview.setOutlineProvider(new android.view.ViewOutlineProvider() {
             @Override public void getOutline(View view, android.graphics.Outline outline) {
-                outline.setRoundRect(0, 0, view.getWidth(), view.getHeight(), dp(13));
+                outline.setRoundRect(0, 0, view.getWidth(), view.getHeight(), dp(15));
             }
         });
         preview.setClipToOutline(true);
-        LinearLayout.LayoutParams previewPosition = new LinearLayout.LayoutParams(-1, dp(115));
-        previewPosition.bottomMargin = dp(8);
+        LinearLayout.LayoutParams previewPosition = new LinearLayout.LayoutParams(-1, dp(130));
+        previewPosition.bottomMargin = dp(10);
         rows.addView(preview, previewPosition);
-        preference(rows, "photo", "Выбрать изображение", importingWallpaper ? "Загрузка…" : null,
-                this::pickWallpaper);
-        if (wallpaperStore.hasImage()) {
-            preference(rows, "custom", "Моё изображение",
-                    preferences.getInt("wallpaper", 0) < 0 ? "Выбрано" : null,
-                    () -> selectWallpaper(-1));
+
+        int current = selectedWallpaper();
+        for (int start = 0; start < WALLPAPER_NAMES.length; start += 2) {
+            LinearLayout line = row();
+            for (int i = start; i < Math.min(start + 2, WALLPAPER_NAMES.length); i++) {
+                int preset = i;
+                FrameLayout option = new FrameLayout(this);
+                String name = WALLPAPER_NAMES[i];
+                option.setContentDescription(current == i ? name + ", выбрано" : name);
+                option.setTag("preset:" + i);
+                option.setFocusable(true);
+                option.setOnClickListener(v -> selectWallpaper(preset));
+                option.setOnFocusChangeListener((v, focused) -> {
+                    if (focused) {
+                        settingsFocus.put(Page.WALLPAPER, "preset:" + preset);
+                    }
+                });
+                applyPreset(option, i, false);
+                TextView title = label(current == i ? name + "  ✓" : name, 16, TEXT, true);
+                title.setPadding(dp(10), dp(5), dp(10), dp(5));
+                title.setBackgroundColor(0xa0131824);
+                option.addView(title, new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM));
+                option.setForeground(tileFocus());
+                LinearLayout.LayoutParams position = new LinearLayout.LayoutParams(0, dp(70), 1f);
+                if (i > start) {
+                    position.leftMargin = dp(8);
+                }
+                line.addView(option, position);
+            }
+            if (line.getChildCount() == 1) {
+                line.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1f));
+            }
+            LinearLayout.LayoutParams position = new LinearLayout.LayoutParams(-1, -2);
+            position.bottomMargin = dp(7);
+            rows.addView(line, position);
         }
-        for (int i = 0; i < WALLPAPER_NAMES.length; i++) {
-            int preset = i;
-            String active = preferences.getInt("wallpaper", 0) == preset ? "Выбрано" : null;
-            preference(rows, "preset:" + i, WALLPAPER_NAMES[i], active, () -> selectWallpaper(preset));
+
+        preference(rows, "photo", "Импортировать фото", importingWallpaper ? "Загрузка…" : null,
+                () -> pickWallpaper(false));
+        preference(rows, "video", "Импортировать видео", "MP4 до 100 МБ, Full HD",
+                () -> pickWallpaper(true));
+        if (wallpaperStore.hasImage()) {
+            preference(rows, "custom", "Моё фото", current == PHOTO ? "Выбрано" : null,
+                    () -> selectWallpaper(PHOTO));
+        }
+        if (wallpaperStore.videoFile().isFile()) {
+            preference(rows, "custom-video", "Моё видео", current == VIDEO ? "Выбрано" : null,
+                    () -> selectWallpaper(VIDEO));
         }
         int dim = preferences.getInt("wallpaper_dim", 1);
-        preference(rows, "dim", "Затемнение изображения", DIM_LEVELS[dim],
-                () -> choose("Затемнение изображения", DIM_LEVELS, dim,
+        preference(rows, "dim", "Затемнение фото и видео", DIM_LEVELS[dim],
+                () -> choose("Затемнение фото и видео", DIM_LEVELS, dim,
                         index -> preferences.edit().putInt("wallpaper_dim", index).apply()));
+        boolean animated = preferences.getBoolean("animate_wallpaper", true);
+        preference(rows, "motion", "Движение фона", animated ? "Включено" : "Выключено", () -> {
+            preferences.edit().putBoolean("animate_wallpaper", !animated).apply();
+            renderSettings();
+        });
+        preference(rows, "credits", "Авторы обоев", "Денали · Cmccleanon", () -> {
+            String source = "https://commons.wikimedia.org/wiki/File:Alaska%27s_Mt_Denali_landscape.jpg";
+            new AlertDialog.Builder(this).setTitle("Фото «Денали»")
+                    .setMessage("Cmccleanon · CC BY-SA 4.0. Фото кадрировано и уменьшено.")
+                    .setPositiveButton("Открыть источник", (dialog, button) -> {
+                        if (!tryStart(new Intent(Intent.ACTION_VIEW, Uri.parse(source)))) {
+                            toast("Браузер недоступен");
+                        }
+                    })
+                    .setNegativeButton("Закрыть", null).show();
+        });
+    }
+
+    private int selectedWallpaper() {
+        return preferences.getInt("wallpaper", DEFAULT_WALLPAPER);
     }
 
     private void selectWallpaper(int preset) {
         wallpaperSelectionRevision++;
         preferences.edit().putInt("wallpaper", preset).apply();
         renderSettings();
-        // The saved image might not be in memory after a restart.
         loadWallpaper();
     }
 
     private String wallpaperSummary() {
-        int value = preferences.getInt("wallpaper", 0);
-        return value < 0 ? "Своё изображение" : WALLPAPER_NAMES[value];
+        int value = selectedWallpaper();
+        if (value == VIDEO) {
+            return "Моё видео";
+        }
+        return value == PHOTO ? "Моё фото" : WALLPAPER_NAMES[value];
     }
 
-    private void applyWallpaper(FrameLayout root) {
-        int preset = preferences.getInt("wallpaper", 0);
-        if (preset < 0 && wallpaper != null) {
+    private void applyWallpaper(FrameLayout root, boolean home) {
+        int preset = selectedWallpaper();
+        if (preset < 0) {
+            root.setBackgroundColor(BACKGROUND);
+            Bitmap poster = preset == VIDEO ? videoPoster : wallpaper;
             ImageView image = new ImageView(this);
-            image.setImageBitmap(wallpaper);
+            image.setBackgroundColor(BACKGROUND);
+            image.setImageBitmap(poster);
             image.setScaleType(ImageView.ScaleType.CENTER_CROP);
             image.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            if (preset == VIDEO && home && preferences.getBoolean("animate_wallpaper", true)
+                    && wallpaperStore.videoFile().isFile()) {
+                videoView = new VideoWallpaperView(this, wallpaperStore.videoFile(),
+                        rendered -> image.setVisibility(rendered ? View.INVISIBLE : View.VISIBLE));
+                root.addView(videoView, new FrameLayout.LayoutParams(-1, -1));
+            }
             root.addView(image, new FrameLayout.LayoutParams(-1, -1));
             View shade = new View(this);
             int alpha = PHOTO_DARKNESS[preferences.getInt("wallpaper_dim", 1)];
             shade.setBackgroundColor(Color.argb(alpha, 0, 0, 0));
             root.addView(shade, new FrameLayout.LayoutParams(-1, -1));
         } else {
+            applyPreset(root, preset, home);
+        }
+        if (home) {
+            View edge = new View(this);
+            edge.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+                    new int[]{0x4804080d, 0x0004080d, 0x9a04080d}));
+            root.addView(edge, new FrameLayout.LayoutParams(-1, -1));
+        }
+    }
+
+    private void applyPreset(FrameLayout root, int preset, boolean home) {
+        if (preset == DENALI) {
+            ImageView image = new ImageView(this);
+            image.setImageResource(R.drawable.wallpaper_denali);
+            image.setScaleType(ImageView.ScaleType.CENTER_CROP);
+            image.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            root.addView(image, new FrameLayout.LayoutParams(-1, -1));
+            return;
+        }
+        if (preset < WALLPAPER_COLORS.length) {
             root.setBackground(new GradientDrawable(GradientDrawable.Orientation.TL_BR,
-                    WALLPAPER_COLORS[Math.max(0, preset)]));
+                    WALLPAPER_COLORS[preset]));
+            return;
+        }
+        AmbienceView scene = new AmbienceView(this, preset - WALLPAPER_COLORS.length);
+        root.addView(scene, new FrameLayout.LayoutParams(-1, -1));
+        if (home) {
+            ambienceView = scene;
+        }
+    }
+
+    private void updateWallpaperMotion() {
+        boolean play = resumed && page == Page.HOME && preferences.getBoolean("animate_wallpaper", true);
+        if (ambienceView != null) {
+            ambienceView.setRunning(play);
+        }
+        if (videoView != null) {
+            videoView.setRunning(play);
+        }
+    }
+
+    private void releaseWallpaperViews() {
+        if (ambienceView != null) {
+            ambienceView.setRunning(false);
+            ambienceView = null;
+        }
+        if (videoView != null) {
+            videoView.setRunning(false);
+            videoView = null;
         }
     }
 
     @SuppressWarnings("deprecation")
-    private void pickWallpaper() {
+    private void pickWallpaper(boolean video) {
         if (importingWallpaper) {
             return;
         }
         for (String action : new String[]{Intent.ACTION_OPEN_DOCUMENT, Intent.ACTION_GET_CONTENT}) {
-            Intent picker = new Intent(action).addCategory(Intent.CATEGORY_OPENABLE).setType("image/*");
+            Intent picker = new Intent(action).addCategory(Intent.CATEGORY_OPENABLE)
+                    .setType(video ? "video/mp4" : "image/*");
             try {
-                startActivityForResult(picker, WALLPAPER_REQUEST);
+                startActivityForResult(picker, video ? VIDEO_WALLPAPER_REQUEST : WALLPAPER_REQUEST);
                 return;
             } catch (ActivityNotFoundException | SecurityException ignored) {
                 // Some projector firmware ships without a document picker.
             }
         }
-        toast("На проекторе нет приложения для выбора изображения");
+        toast("На проекторе нет приложения для выбора файла");
     }
 
     private void loadWallpaper() {
-        if (wallpaper != null || loadingWallpaper || preferences.getInt("wallpaper", 0) >= 0) {
+        boolean video = selectedWallpaper() == VIDEO;
+        if (video ? videoPoster != null || loadingVideoPoster
+                : selectedWallpaper() != PHOTO || wallpaper != null || loadingWallpaper) {
             return;
         }
-        loadingWallpaper = true;
+        if (video) {
+            loadingVideoPoster = true;
+        } else {
+            loadingWallpaper = true;
+        }
         wallpaperExecutor.execute(() -> {
             Bitmap loaded = null;
             try {
-                loaded = wallpaperStore.load();
+                loaded = video ? wallpaperStore.loadVideoPoster() : wallpaperStore.load();
             } catch (IOException ignored) {
                 // A missing file falls back to the dark background.
             }
             Bitmap image = loaded;
             runOnUiThread(() -> {
-                if (!isDestroyed()) {
-                    loadingWallpaper = false;
-                    if (wallpaper == null && image != null) {
-                        wallpaper = image;
-                        if ((page == Page.HOME || page == Page.WALLPAPER)
-                                && preferences.getInt("wallpaper", 0) < 0) {
-                            renderCurrent();
-                        }
+                if (isDestroyed()) {
+                    return;
+                }
+                if (video) {
+                    loadingVideoPoster = false;
+                    if (videoPoster == null) {
+                        videoPoster = image;
                     }
+                } else {
+                    loadingWallpaper = false;
+                    if (wallpaper == null) {
+                        wallpaper = image;
+                    }
+                }
+                if (image != null && (page == Page.HOME || page == Page.WALLPAPER)
+                        && selectedWallpaper() == (video ? VIDEO : PHOTO)) {
+                    renderCurrent();
                 }
             });
         });
     }
 
-    private void importWallpaper(Uri uri) {
+    private void importWallpaper(Uri uri, boolean video) {
         importingWallpaper = true;
         int selection = ++wallpaperSelectionRevision;
         wallpaperExecutor.execute(() -> {
             Bitmap image;
             try {
-                image = wallpaperStore.importImage(getContentResolver(), uri);
+                image = video ? wallpaperStore.importVideo(getContentResolver(), uri)
+                        : wallpaperStore.importImage(getContentResolver(), uri);
             } catch (IOException | RuntimeException ignored) {
                 image = null;
             }
@@ -955,11 +1267,16 @@ public final class HomeActivity extends Activity {
                 }
                 importingWallpaper = false;
                 if (result == null) {
-                    toast("Не удалось открыть изображение");
+                    toast(video ? "Не удалось открыть MP4. Проверьте размер и разрешение."
+                            : "Не удалось открыть изображение");
                 } else {
-                    wallpaper = result;
+                    if (video) {
+                        videoPoster = result;
+                    } else {
+                        wallpaper = result;
+                    }
                     if (selection == wallpaperSelectionRevision) {
-                        preferences.edit().putInt("wallpaper", -1).apply();
+                        preferences.edit().putInt("wallpaper", video ? VIDEO : PHOTO).apply();
                     }
                 }
                 if (page == Page.WALLPAPER || page == Page.HOME) {
@@ -971,8 +1288,9 @@ public final class HomeActivity extends Activity {
 
     @Override protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);
-        if (request == WALLPAPER_REQUEST && result == RESULT_OK && data != null && data.getData() != null) {
-            importWallpaper(data.getData());
+        if ((request == WALLPAPER_REQUEST || request == VIDEO_WALLPAPER_REQUEST)
+                && result == RESULT_OK && data != null && data.getData() != null) {
+            importWallpaper(data.getData(), request == VIDEO_WALLPAPER_REQUEST);
         } else if (request == HOME_ROLE_REQUEST && page == Page.HOME_ROLE) {
             renderSettings();
         }
@@ -1114,7 +1432,7 @@ public final class HomeActivity extends Activity {
         HOME("Главная"), SETTINGS("Настройки"), APPEARANCE("Оформление"),
         WALLPAPER("Обои"), TILES("Плитки и порядок"), HIDDEN("Скрытые плитки"),
         PROJECTOR("Приложения проектора"), HOME_ROLE("Лаунчер по умолчанию"),
-        TILE("Плитка"), POSITION("Переместить плитку");
+        TILE("Плитка"), POSITION("Переместить плитку"), SEARCH("Поиск приложений");
 
         final String title;
 
