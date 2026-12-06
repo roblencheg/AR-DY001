@@ -61,21 +61,32 @@ $projector = 'IP_ПРОЕКТОРА:ПОРТ_ADB'
 
 Для прошивок, которые напрямую запускают `com.newlink.overseaslauncher/.activity.MainActivity`, в репозитории есть отдельное приложение **AR-DY001 · Возврат Home**. Оно работает с установленным AR-DY001 0.4.0, которому сохраняются его данные и подпись. Служба реагирует на появление только указанного главного экрана Newlink. Она получает имя окна, доступ к содержимому окна отключён. Заводской экран может кратко появиться перед переключением.
 
-Соберите модуль командой `gradle :home-relay:assembleDebug :home-relay:testDebugUnitTest`. Выходной файл — `home-relay/build/outputs/apk/debug/home-relay-debug.apk`. Установите его по ADB, откройте приложение **Возврат Home** и включите **Возврат Home в AR-DY001** в списке служб спецвозможностей. Проверьте физическую кнопку Home из другого приложения и после перезагрузки. Предварительный выбор главного экрана в Android для работы службы не требуется.
+Откройте приложение **Возврат Home** и включите **Возврат Home в AR-DY001** в списке служб спецвозможностей. Если прошивка Newlink пропускает этот экран, можно включить ту же службу через уже подключённый ADB. Команды для владельца проектора сохраняют остальные службы:
 
-Кнопка **Открыть заводской экран на минуту** временно приостанавливает возврат. Кнопка **Открыть AR-DY001** возобновляет его сразу. Чтобы полностью отключить возврат, выключите службу в спецвозможностях или удалите пакет `io.github.roblencheg.ardhome`.
+```powershell
+$relay = 'io.github.roblencheg.ardhome/.HomeRelayService'
+$fullRelay = 'io.github.roblencheg.ardhome/io.github.roblencheg.ardhome.HomeRelayService'
+$raw = .\adb.exe -s $projector shell settings --user 0 get secure enabled_accessibility_services
+if ($LASTEXITCODE -ne 0) { throw 'Не удалось прочитать список служб' }
+$services = @(($raw | Out-String).Trim() -split ':' | Where-Object { $_ -and $_ -ne 'null' })
+if ($services -notcontains $relay -and $services -notcontains $fullRelay) {
+    $services += $relay
+    .\adb.exe -s $projector shell settings --user 0 put secure enabled_accessibility_services ($services -join ':')
+    if ($LASTEXITCODE -ne 0) { throw 'Не удалось записать список служб' }
+}
+.\adb.exe -s $projector shell settings --user 0 put secure accessibility_enabled 1
+if ($LASTEXITCODE -ne 0) { throw 'Не удалось включить спецвозможности' }
+```
+
+Проверьте физическую кнопку Home из другого приложения и после перезагрузки. Предварительный выбор главного экрана в Android для работы службы не требуется. Кнопка **Открыть заводской экран на минуту** временно приостанавливает возврат. Кнопка **Открыть AR-DY001** возобновляет его сразу. Чтобы полностью отключить возврат, выключите службу в спецвозможностях или удалите пакет `io.github.roblencheg.ardhome`.
 
 ## Обои «Камин»
 
-Файл `Fireplace-AR-DY001.mp4` можно скопировать через ADB:
+В 1.1.0 камин доступен в самом помощнике. На проекторе без системного выбора файлов откройте в AR-DY001 **Обои → Импортировать видео → Камин для AR-DY001 → Установить обои**. Если доступен только один обработчик импорта, диалог «Камин» откроется сразу. Видео зацикливается при включённом пункте **Движение фона**.
 
-```powershell
-.\adb.exe -s $projector push .\Fireplace-AR-DY001.mp4 /sdcard/Download/Fireplace-AR-DY001.mp4
-```
+Для сборки помощника с камином выполните `bash home-relay/prepare-fireplace.sh` (нужны curl, FFmpeg и ffprobe), затем `gradle :home-relay:assembleDebug :home-relay:testDebugUnitTest`. Вместо скрипта можно скопировать готовый `Fireplace-AR-DY001.mp4` в `home-relay/src/main/assets/fireplace.mp4`. APK собирается в папке `home-relay/build/outputs/apk/debug/`.
 
-В AR-DY001 откройте **Обои → Импортировать видео → Download → Fireplace-AR-DY001.mp4**. Видео H.264, 1280 × 720, 24 кадра/с. Оно перекодировано в MP4, звук удалён и на стыке добавлен плавный переход.
-
-Источник — [Kaminfeuer](https://commons.wikimedia.org/wiki/File:Kaminfeuer.webm), автор Larvis, [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). Версия MP4 распространяется на той же лицензии.
+Источник — [Kaminfeuer](https://commons.wikimedia.org/wiki/File:Kaminfeuer.webm), автор Larvis, [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). Версия 720p перекодирована в MP4, звук удалён и на стыке добавлен плавный переход. Файл распространяется на той же лицензии.
 
 ## Возврат
 

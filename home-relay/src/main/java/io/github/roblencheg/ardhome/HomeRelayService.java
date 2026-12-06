@@ -6,10 +6,13 @@ import android.content.Intent;
 import android.os.PowerManager;
 import android.os.SystemClock;
 import android.view.accessibility.AccessibilityEvent;
+import android.util.Log;
 
 public final class HomeRelayService extends AccessibilityService {
     private static volatile long allowStockUntil;
+    private static final String LOG = "ARDHomeRelay";
     private long lastRedirect = -1;
+    private String lastWindow;
 
     static void allowStockForOneMinute() {
         allowStockUntil = SystemClock.elapsedRealtime() + RelayPolicy.MANUAL_STOCK_MS;
@@ -29,11 +32,20 @@ public final class HomeRelayService extends AccessibilityService {
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
     }
 
+    @Override protected void onServiceConnected() {
+        Log.i(LOG, "Connected");
+    }
+
     @Override public void onAccessibilityEvent(AccessibilityEvent event) {
         if (event == null || event.getEventType() != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
             return;
         }
 
+        String window = event.getClassName() == null ? "" : event.getClassName().toString();
+        if (!window.equals(lastWindow)) {
+            lastWindow = window;
+            Log.d(LOG, "Newlink window: " + window);
+        }
         long now = SystemClock.elapsedRealtime();
         PowerManager power = getSystemService(PowerManager.class);
         if (!RelayPolicy.shouldRedirect(event.getPackageName(), event.getClassName(),
@@ -44,8 +56,9 @@ public final class HomeRelayService extends AccessibilityService {
         lastRedirect = now;
         try {
             startActivity(ardyHome());
-        } catch (ActivityNotFoundException | SecurityException ignored) {
-            // Leave the factory screen visible if AR-DY001 is unavailable.
+            Log.i(LOG, "Requested AR-DY001 Home");
+        } catch (ActivityNotFoundException | SecurityException error) {
+            Log.w(LOG, "AR-DY001 Home unavailable: " + error.getClass().getSimpleName());
         }
     }
 

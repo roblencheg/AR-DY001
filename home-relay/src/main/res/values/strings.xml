@@ -2,4 +2,5 @@
     <string name="app_name">AR-DY001 · Возврат Home</string>
     <string name="service_name">Возврат Home в AR-DY001</string>
     <string name="service_description">Открывает AR-DY001 при появлении главного экрана Newlink. Использует только имя приложения и экрана. Доступ к содержимому окон отключён.</string>
+    <string name="picker_name">Камин для AR-DY001</string>
 </resources>

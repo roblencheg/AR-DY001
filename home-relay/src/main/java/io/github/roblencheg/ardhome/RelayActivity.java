@@ -102,7 +102,10 @@ public final class RelayActivity extends Activity {
             startActivity(intent);
             return true;
         } catch (ActivityNotFoundException | SecurityException error) {
-            Toast.makeText(this, "Не удалось открыть этот экран", Toast.LENGTH_SHORT).show();
+            String message = Settings.ACTION_ACCESSIBILITY_SETTINGS.equals(intent.getAction())
+                    ? "На проекторе нет меню спецвозможностей. Включите службу через ADB."
+                    : "Не удалось открыть этот экран";
+            Toast.makeText(this, message, Toast.LENGTH_LONG).show();
             return false;
         }
     }
