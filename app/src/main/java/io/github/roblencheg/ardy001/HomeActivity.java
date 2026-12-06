@@ -1,8 +1,11 @@
 package io.github.roblencheg.ardy001;
 
+import android.Manifest;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.app.role.RoleManager;
+import android.bluetooth.BluetoothAdapter;
+import android.bluetooth.BluetoothManager;
 import android.content.ActivityNotFoundException;
 import android.content.ComponentName;
 import android.content.Intent;
@@ -13,13 +16,20 @@ import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.StateListDrawable;
+import android.net.ConnectivityManager;
+import android.net.Network;
+import android.net.NetworkCapabilities;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.provider.Settings;
 import android.text.TextUtils;
 import android.text.format.DateFormat;
 import android.view.Gravity;
+import android.view.WindowManager;
 import android.view.View;
+import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
@@ -30,6 +40,7 @@ import android.widget.Toast;
 
 import java.text.Collator;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
@@ -43,16 +54,32 @@ public final class HomeActivity extends Activity {
     private static final String SMARTTUBE = "org.smarttube.stable";
     private static final String SMARTTUBE_BETA = "org.smarttube.beta";
     private static final String STOCK_HOME = "com.newlink.overseaslauncher";
-    private static final int TEXT = 0xfff3f6fb;
-    private static final int MUTED = 0xffadc0d6;
-    private static final int MINT = 0xffa0efd9;
-    private static final int SURFACE = 0xff192538;
+    private static final int TEXT = 0xfff1f3f6;
+    private static final int MUTED = 0xffa1a8b4;
+    private static final int FOCUS = 0xffe6edf7;
+    private static final int BACKGROUND = 0xff0c0e12;
+    private static final int SURFACE = 0xff181b22;
+    private static final int BLUETOOTH_REQUEST = 7;
+    private static final String[] PALETTE_NAMES = {
+            "Графит", "Синий", "Зелёный", "Сливовый", "Бордовый", "Песочный"
+    };
+    private static final int[] PALETTE = {
+            SURFACE, 0xff182336, 0xff172d27, 0xff281f34, 0xff322025, 0xff30291e
+    };
 
     private SharedPreferences preferences;
     private ScrollView scroll;
     private String focusedTile = "youtube";
-    private int columns;
     private String appSnapshot;
+    private HeaderIcon wifiIcon;
+    private HeaderIcon bluetoothIcon;
+    private final Handler statusHandler = new Handler(Looper.getMainLooper());
+    private final Runnable statusRefresh = new Runnable() {
+        @Override public void run() {
+            refreshConnectivity();
+            statusHandler.postDelayed(this, 2500);
+        }
+    };
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
@@ -70,6 +97,13 @@ public final class HomeActivity extends Activity {
             appSnapshot = snapshot;
             render(apps);
         }
+        statusHandler.removeCallbacks(statusRefresh);
+        statusHandler.post(statusRefresh);
+    }
+
+    @Override protected void onPause() {
+        statusHandler.removeCallbacks(statusRefresh);
+        super.onPause();
     }
 
     @Override protected void onSaveInstanceState(Bundle state) {
@@ -79,62 +113,51 @@ public final class HomeActivity extends Activity {
 
     private void render(List<AppEntry> apps) {
         FrameLayout root = new FrameLayout(this);
-        root.setBackground(new GradientDrawable(GradientDrawable.Orientation.TL_BR,
-                new int[]{0xff111d2d, 0xff0a1220, 0xff0d1523}));
+        root.setBackgroundColor(BACKGROUND);
+
+        LinearLayout shell = column();
+        root.addView(shell, new FrameLayout.LayoutParams(-1, -1));
+        int available = getResources().getConfiguration().screenWidthDp;
+        int inset = available < 700 ? 28 : 52;
+        shell.setPadding(dp(inset), dp(16), dp(inset), dp(12));
+        shell.addView(buildHeader(), new LinearLayout.LayoutParams(-1, dp(49)));
+
         scroll = new ScrollView(this);
-        scroll.setFillViewport(true);
-        scroll.setClipToPadding(false);
         scroll.setVerticalScrollBarEnabled(false);
-        root.addView(scroll, new FrameLayout.LayoutParams(-1, -1));
+        scroll.setClipToPadding(false);
+        scroll.setPadding(0, dp(14), 0, dp(16));
+        shell.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
+        LinearLayout grid = column();
+        scroll.addView(grid, new ScrollView.LayoutParams(-1, -2));
 
-        LinearLayout page = column();
-        int horizontal = getResources().getConfiguration().screenWidthDp < 700 ? 24 : 56;
-        page.setPadding(dp(horizontal), dp(29), dp(horizontal), dp(36));
-        scroll.addView(page, new ScrollView.LayoutParams(-1, -2));
-
-        LinearLayout header = row();
-        header.setGravity(Gravity.CENTER_VERTICAL);
-        TextView title = label("Главная", 35, TEXT, true);
-        header.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
-        TextClock clock = new TextClock(this);
-        clock.setFormat12Hour(DateFormat.getBestDateTimePattern(getResources()
-                .getConfiguration().getLocales().get(0), "hm"));
-        clock.setFormat24Hour("HH:mm");
-        clock.setTextColor(MINT);
-        clock.setTextSize(26);
-        clock.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
-        header.addView(clock);
-        page.addView(header);
-
-        LinearLayout shortcuts = row();
-        addCard(shortcuts, "youtube", "YouTube", "SmartTube", 0xff512d38,
-                0xffffa7a5, "▶", null, this::openSmartTube, null, 126);
-        addCard(shortcuts, "settings", "Настройки", "Устройство и главный экран",
-                0xff1d3841, MINT, "⚙", null, this::showSettings, null, 126);
-        LinearLayout.LayoutParams heroPosition = new LinearLayout.LayoutParams(-1, -2);
-        heroPosition.topMargin = dp(18);
-        page.addView(shortcuts, heroPosition);
-
-        Set<String> pinned = preferences.getStringSet("pins", Collections.emptySet());
-        List<AppEntry> favorites = new ArrayList<>();
-        List<AppEntry> others = new ArrayList<>();
-        for (AppEntry app : apps) {
-            (pinned.contains(app.packageName) ? favorites : others).add(app);
+        List<Tile> tiles = tilesFor(apps, false);
+        int width = dp(Math.max(1, available - inset * 2));
+        int space = dp(12);
+        int columns = Math.max(2, Math.min(7, (width + space) / dp(125)));
+        int tileSize = Math.max(1, (width - (columns - 1) * space) / columns);
+        for (int first = 0; first < tiles.size(); first += columns) {
+            LinearLayout line = row();
+            for (int i = first; i < Math.min(first + columns, tiles.size()); i++) {
+                Tile tile = tiles.get(i);
+                LinearLayout.LayoutParams position = new LinearLayout.LayoutParams(tileSize, tileSize);
+                position.bottomMargin = space;
+                if (i > first) {
+                    position.leftMargin = space;
+                }
+                line.addView(buildTile(tile, tileSize), position);
+            }
+            grid.addView(line, new LinearLayout.LayoutParams(-1, -2));
         }
-
-        int contentWidth = getResources().getConfiguration().screenWidthDp - horizontal * 2;
-        columns = Math.max(2, Math.min(5, contentWidth / 166));
-        if (!favorites.isEmpty()) {
-            section(page, "Избранное", favorites);
-        }
-        section(page, favorites.isEmpty() ? "Приложения" : "Все приложения", others);
-        setContentView(root);
-
         String restoreTile = focusedTile;
-        page.post(() -> {
-            View selection = page.findViewWithTag(restoreTile);
+        setContentView(root);
+        refreshConnectivity();
+        grid.post(() -> {
+            View selection = shell.findViewWithTag(restoreTile);
+            if (selection == null && !tiles.isEmpty()) {
+                selection = shell.findViewWithTag(tiles.get(0).id);
+            }
             if (selection == null) {
-                selection = page.findViewWithTag("youtube");
+                selection = shell.findViewWithTag("settings");
             }
             if (selection != null) {
                 selection.requestFocus();
@@ -142,111 +165,334 @@ public final class HomeActivity extends Activity {
         });
     }
 
-    private void section(LinearLayout page, String title, List<AppEntry> apps) {
-        if (apps.isEmpty()) {
-            return;
-        }
-        TextView heading = label(title, 21, TEXT, true);
-        LinearLayout.LayoutParams headingPosition = new LinearLayout.LayoutParams(-1, -2);
-        headingPosition.topMargin = dp(22);
-        headingPosition.bottomMargin = dp(8);
-        page.addView(heading, headingPosition);
-        for (int first = 0; first < apps.size(); first += columns) {
-            LinearLayout line = row();
-            for (int i = first; i < first + columns; i++) {
-                if (i >= apps.size()) {
-                    line.addView(new View(this), cardPosition(100));
-                    continue;
-                }
-                AppEntry app = apps.get(i);
-                addCard(line, app.packageName, app.label, null, SURFACE, MINT, null,
-                        app, () -> openApp(app.packageName, app.component),
-                        () -> showPinDialog(app), 100);
-            }
-            page.addView(line);
-        }
+    private LinearLayout buildHeader() {
+        LinearLayout header = row();
+        header.setGravity(Gravity.CENTER_VERTICAL);
+
+        wifiIcon = headerIcon(header, "wifi", "Wi-Fi", HeaderIcon.Kind.WIFI,
+                () -> openSystemSettings(Settings.ACTION_WIFI_SETTINGS));
+        bluetoothIcon = headerIcon(header, "bluetooth", "Bluetooth", HeaderIcon.Kind.BLUETOOTH,
+                this::openBluetooth);
+        header.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1));
+
+        TextClock clock = new TextClock(this);
+        clock.setFormat12Hour(DateFormat.getBestDateTimePattern(getResources()
+                .getConfiguration().getLocales().get(0), "hm"));
+        clock.setFormat24Hour("HH:mm");
+        clock.setTextColor(TEXT);
+        clock.setTextSize(25);
+        clock.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        LinearLayout.LayoutParams clockPosition = new LinearLayout.LayoutParams(-2, -2);
+        clockPosition.rightMargin = dp(10);
+        header.addView(clock, clockPosition);
+        headerIcon(header, "settings", "Настройки", HeaderIcon.Kind.SETTINGS, this::showSettings);
+        return header;
     }
 
-    private void showPinDialog(AppEntry app) {
-        Set<String> pins = new LinkedHashSet<>(preferences.getStringSet(
-                "pins", Collections.emptySet()));
-        boolean pinned = pins.contains(app.packageName);
-        new AlertDialog.Builder(this)
-                .setTitle(app.label)
-                .setItems(new String[]{pinned ? "Убрать из избранного" : "В избранное"},
-                        (dialog, index) -> {
-                            if (pinned) {
-                                pins.remove(app.packageName);
-                            } else {
-                                pins.add(app.packageName);
-                            }
-                            preferences.edit().putStringSet("pins", pins).apply();
-                            render(installedApps());
-                        }).show();
-    }
-
-    private void addCard(LinearLayout line, String tag, String title, String detail,
-                         int background, int accent, String symbol, AppEntry app,
-                         Runnable click, Runnable hold, int height) {
-        LinearLayout card = column();
-        card.setTag(tag);
-        card.setFocusable(true);
-        card.setClickable(true);
-        card.setGravity(Gravity.CENTER_VERTICAL);
-        card.setPadding(dp(16), dp(9), dp(16), dp(9));
-        card.setBackground(cardBackground(background, accent));
-        card.setOnClickListener(v -> click.run());
-        card.setOnFocusChangeListener((v, focused) -> {
+    private HeaderIcon headerIcon(LinearLayout parent, String tag, String description,
+                                  HeaderIcon.Kind kind, Runnable action) {
+        HeaderIcon icon = new HeaderIcon(this, kind);
+        icon.setTag(tag);
+        icon.setContentDescription(description);
+        icon.setFocusable(true);
+        icon.setOnClickListener(v -> action.run());
+        icon.setOnFocusChangeListener((v, focused) -> {
             if (focused) {
                 focusedTile = tag;
             }
         });
-        if (hold != null) {
-            card.setOnLongClickListener(v -> {
-                hold.run();
-                return true;
-            });
+        icon.setBackground(selectableSurface(BACKGROUND, 13));
+        parent.addView(icon, new LinearLayout.LayoutParams(dp(45), dp(43)));
+        return icon;
+    }
+
+    private void refreshConnectivity() {
+        if (wifiIcon == null || bluetoothIcon == null) {
+            return;
+        }
+        ConnectivityManager manager = getSystemService(ConnectivityManager.class);
+        Network active = manager == null ? null : manager.getActiveNetwork();
+        NetworkCapabilities capabilities = active == null ? null : manager.getNetworkCapabilities(active);
+        boolean wifi = capabilities != null && capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI);
+        wifiIcon.setActive(wifi, wifi ? "Wi-Fi подключён" : "Wi-Fi не используется для текущего подключения");
+
+        boolean allowed = canReadBluetooth();
+        boolean bluetooth = false;
+        if (allowed) {
+            try {
+                BluetoothManager bluetoothManager = getSystemService(BluetoothManager.class);
+                BluetoothAdapter adapter = bluetoothManager == null ? null : bluetoothManager.getAdapter();
+                bluetooth = adapter != null && adapter.isEnabled();
+            } catch (SecurityException ignored) {
+                allowed = false;
+            }
+        }
+        bluetoothIcon.setActive(bluetooth,
+                !allowed ? "Bluetooth, состояние недоступно" : bluetooth ? "Bluetooth включён" : "Bluetooth выключен");
+    }
+
+    private boolean canReadBluetooth() {
+        return Build.VERSION.SDK_INT < Build.VERSION_CODES.S
+                || checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED;
+    }
+
+    private void openBluetooth() {
+        if (canReadBluetooth() || preferences.getBoolean("bluetooth_prompted", false)) {
+            openSystemSettings(Settings.ACTION_BLUETOOTH_SETTINGS);
+        } else {
+            new AlertDialog.Builder(this)
+                    .setTitle("Bluetooth")
+                    .setItems(new String[]{"Открыть настройки", "Показывать состояние Bluetooth"},
+                            (dialog, index) -> {
+                                if (index == 0) {
+                                    openSystemSettings(Settings.ACTION_BLUETOOTH_SETTINGS);
+                                } else {
+                                    preferences.edit().putBoolean("bluetooth_prompted", true).apply();
+                                    requestPermissions(new String[]{Manifest.permission.BLUETOOTH_CONNECT},
+                                            BLUETOOTH_REQUEST);
+                                }
+                            }).show();
+        }
+    }
+
+    @Override public void onRequestPermissionsResult(int code, String[] permissions, int[] result) {
+        super.onRequestPermissionsResult(code, permissions, result);
+        if (code == BLUETOOTH_REQUEST) {
+            refreshConnectivity();
+        }
+    }
+
+    private void openSystemSettings(String action) {
+        if (!tryStart(new Intent(action)) && !tryStart(new Intent(Settings.ACTION_SETTINGS))) {
+            toast("Настройки Android TV недоступны");
+        }
+    }
+
+    private List<Tile> tilesFor(List<AppEntry> apps, boolean includeHidden) {
+        List<Tile> tiles = new ArrayList<>();
+        tiles.add(new Tile("youtube", "YouTube", null));
+        for (AppEntry app : apps) {
+            tiles.add(new Tile(app.packageName, app.label, app));
+        }
+        List<String> order = Arrays.asList(preferences.getString("tile_order", "").split(","));
+        Set<String> pinned = preferences.getStringSet("pins", Collections.emptySet());
+        Set<String> hidden = preferences.getStringSet("hidden_tiles", Collections.emptySet());
+        tiles.sort(Comparator.comparingInt(tile -> {
+            int rank = order.indexOf(tile.id);
+            return rank >= 0 ? rank : order.size() + (pinned.contains(tile.id) ? 0 : 1);
+        }));
+        if (!includeHidden) {
+            tiles.removeIf(tile -> hidden.contains(tile.id));
+        }
+        return tiles;
+    }
+
+    private LinearLayout buildTile(Tile tile, int size) {
+        String title = tileTitle(tile);
+        LinearLayout card = column();
+        card.setTag(tile.id);
+        card.setContentDescription(title);
+        card.setFocusable(true);
+        card.setGravity(Gravity.CENTER);
+        card.setPadding(dp(7), dp(5), dp(7), dp(5));
+        int defaultColor = tile.app == null ? 4 : 0;
+        int palette = preferences.getInt("color:" + tile.id, defaultColor);
+        card.setBackground(selectableSurface(PALETTE[palette], 17));
+        card.setOnClickListener(v -> {
+            if (tile.app == null) {
+                openSmartTube();
+            } else {
+                openApp(tile.app.packageName, tile.app.component);
+            }
+        });
+        card.setOnLongClickListener(v -> {
+            editTile(tile);
+            return true;
+        });
+        card.setOnFocusChangeListener((v, focused) -> {
+            if (focused) {
+                focusedTile = tile.id;
+            }
+        });
+
+        int artSize = Math.min(dp(49), Math.round(size * .39f));
+        if (preferences.getBoolean("monogram:" + tile.id, false)) {
+            TextView letter = label(title.substring(0, title.offsetByCodePoints(0, 1)), 29, TEXT, true);
+            letter.setGravity(Gravity.CENTER);
+            card.addView(letter, new LinearLayout.LayoutParams(artSize, artSize));
+        } else if (tile.app == null) {
+            HeaderIcon play = new HeaderIcon(this, HeaderIcon.Kind.PLAY);
+            play.setActive(true, null);
+            card.addView(play, new LinearLayout.LayoutParams(artSize, artSize));
+        } else {
+            ImageView image = new ImageView(this);
+            image.setImageDrawable(tile.app.info.loadIcon(getPackageManager()));
+            image.setScaleType(ImageView.ScaleType.FIT_CENTER);
+            card.addView(image, new LinearLayout.LayoutParams(artSize, artSize));
         }
 
-        if (app != null) {
-            ImageView image = new ImageView(this);
-            image.setImageDrawable(app.info.loadIcon(getPackageManager()));
-            image.setScaleType(ImageView.ScaleType.FIT_CENTER);
-            card.addView(image, new LinearLayout.LayoutParams(dp(31), dp(31)));
-        } else {
-            card.addView(label(symbol, 21, accent, true));
-        }
-        TextView name = label(title, detail == null ? 16 : 27, TEXT, true);
+        TextView name = label(title, 14, TEXT, true);
+        name.setGravity(Gravity.CENTER);
         name.setSingleLine(true);
         name.setEllipsize(TextUtils.TruncateAt.END);
         LinearLayout.LayoutParams namePosition = new LinearLayout.LayoutParams(-1, -2);
-        namePosition.topMargin = dp(5);
+        namePosition.topMargin = dp(9);
         card.addView(name, namePosition);
-        if (detail != null) {
-            card.addView(label(detail, 14, MUTED, false));
+        return card;
+    }
+
+    private String tileTitle(Tile tile) {
+        return preferences.getString("label:" + tile.id, tile.title);
+    }
+
+    private void editTile(Tile tile) {
+        List<Tile> tiles = tilesFor(installedApps(), false);
+        int index = indexOfTile(tiles, tile.id);
+        List<String> labels = new ArrayList<>();
+        List<Runnable> actions = new ArrayList<>();
+        editOption(labels, actions, "Название", () -> editLabel(tile));
+        editOption(labels, actions, "Цвет", () -> editColor(tile));
+        editOption(labels, actions, "Значок", () -> editIcon(tile));
+        if (index > 0) {
+            editOption(labels, actions, "Влево / выше", () -> moveTile(tile, -1));
         }
-        line.addView(card, cardPosition(height));
+        if (index >= 0 && index < tiles.size() - 1) {
+            editOption(labels, actions, "Вправо / ниже", () -> moveTile(tile, 1));
+        }
+        editOption(labels, actions, "Скрыть плитку", () -> setTileHidden(tile, true));
+        editOption(labels, actions, "Сбросить оформление", () -> {
+            preferences.edit().remove("label:" + tile.id).remove("color:" + tile.id)
+                    .remove("monogram:" + tile.id).apply();
+            render(installedApps());
+        });
+        new AlertDialog.Builder(this).setTitle(tileTitle(tile))
+                .setItems(labels.toArray(new String[0]), (dialog, position) -> actions.get(position).run())
+                .show();
     }
 
-    private LinearLayout.LayoutParams cardPosition(int height) {
-        LinearLayout.LayoutParams position = new LinearLayout.LayoutParams(0, dp(height), 1);
-        position.setMargins(0, dp(4), dp(10), dp(4));
-        return position;
+    private void editOption(List<String> labels, List<Runnable> actions, String text, Runnable action) {
+        labels.add(text);
+        actions.add(action);
     }
 
-    private StateListDrawable cardBackground(int color, int accent) {
+    private void editLabel(Tile tile) {
+        EditText input = new EditText(this);
+        input.setSingleLine(true);
+        input.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(32)});
+        input.setText(tileTitle(tile));
+        input.selectAll();
+        FrameLayout frame = new FrameLayout(this);
+        frame.setPadding(dp(22), 0, dp(22), 0);
+        frame.addView(input, new FrameLayout.LayoutParams(-1, -2));
+        AlertDialog dialog = new AlertDialog.Builder(this).setTitle("Название плитки").setView(frame)
+                .setNegativeButton("Отмена", null)
+                .setPositiveButton("Сохранить", (ignored, button) -> {
+                    String name = input.getText().toString().trim();
+                    SharedPreferences.Editor editor = preferences.edit();
+                    if (name.isEmpty() || name.equals(tile.title)) {
+                        editor.remove("label:" + tile.id);
+                    } else {
+                        editor.putString("label:" + tile.id, name);
+                    }
+                    editor.apply();
+                    render(installedApps());
+                }).create();
+        dialog.show();
+        input.requestFocus();
+        if (dialog.getWindow() != null) {
+            dialog.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE);
+        }
+    }
+
+    private void editColor(Tile tile) {
+        new AlertDialog.Builder(this).setTitle("Цвет плитки")
+                .setSingleChoiceItems(PALETTE_NAMES, preferences.getInt("color:" + tile.id,
+                        tile.app == null ? 4 : 0), (dialog, index) -> {
+                    preferences.edit().putInt("color:" + tile.id, index).apply();
+                    dialog.dismiss();
+                    render(installedApps());
+                }).show();
+    }
+
+    private void editIcon(Tile tile) {
+        new AlertDialog.Builder(this).setTitle("Значок плитки")
+                .setSingleChoiceItems(new String[]{"Стандартный", "Первая буква названия"},
+                        preferences.getBoolean("monogram:" + tile.id, false) ? 1 : 0, (dialog, index) -> {
+                            preferences.edit().putBoolean("monogram:" + tile.id, index == 1).apply();
+                            dialog.dismiss();
+                            render(installedApps());
+                        }).show();
+    }
+
+    private void moveTile(Tile tile, int offset) {
+        List<Tile> all = tilesFor(installedApps(), true);
+        List<Tile> visible = tilesFor(installedApps(), false);
+        int index = indexOfTile(visible, tile.id);
+        int other = index + offset;
+        if (index < 0 || other < 0 || other >= visible.size()) {
+            return;
+        }
+        int first = indexOfTile(all, tile.id);
+        int second = indexOfTile(all, visible.get(other).id);
+        Collections.swap(all, first, second);
+        List<String> order = new ArrayList<>();
+        for (Tile item : all) {
+            order.add(item.id);
+        }
+        preferences.edit().putString("tile_order", TextUtils.join(",", order)).apply();
+        render(installedApps());
+    }
+
+    private int indexOfTile(List<Tile> tiles, String id) {
+        for (int i = 0; i < tiles.size(); i++) {
+            if (tiles.get(i).id.equals(id)) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    private void setTileHidden(Tile tile, boolean hide) {
+        Set<String> hidden = new LinkedHashSet<>(preferences.getStringSet("hidden_tiles", Collections.emptySet()));
+        if (hide) {
+            hidden.add(tile.id);
+        } else {
+            hidden.remove(tile.id);
+        }
+        preferences.edit().putStringSet("hidden_tiles", hidden).apply();
+        render(installedApps());
+    }
+
+    private void showHiddenTiles() {
+        Set<String> ids = preferences.getStringSet("hidden_tiles", Collections.emptySet());
+        List<Tile> tiles = tilesFor(installedApps(), true);
+        tiles.removeIf(tile -> !ids.contains(tile.id));
+        if (tiles.isEmpty()) {
+            toast("Скрытых плиток нет");
+            return;
+        }
+        String[] names = new String[tiles.size()];
+        for (int i = 0; i < tiles.size(); i++) {
+            names[i] = tileTitle(tiles.get(i));
+        }
+        new AlertDialog.Builder(this).setTitle("Показать плитку")
+                .setItems(names, (dialog, position) -> setTileHidden(tiles.get(position), false))
+                .show();
+    }
+
+    private StateListDrawable selectableSurface(int color, int radius) {
         StateListDrawable states = new StateListDrawable();
-        states.addState(new int[]{android.R.attr.state_pressed}, surface(color, Color.WHITE));
-        states.addState(new int[]{android.R.attr.state_focused}, surface(color, accent));
-        states.addState(new int[0], surface(color, Color.TRANSPARENT));
+        states.addState(new int[]{android.R.attr.state_pressed}, surface(0xff333944, FOCUS, radius));
+        states.addState(new int[]{android.R.attr.state_focused}, surface(color, FOCUS, radius));
+        states.addState(new int[0], surface(color, Color.TRANSPARENT, radius));
         return states;
     }
 
-    private GradientDrawable surface(int color, int stroke) {
+    private GradientDrawable surface(int color, int stroke, int radius) {
         GradientDrawable shape = new GradientDrawable();
         shape.setColor(color);
-        shape.setCornerRadius(dp(18));
-        shape.setStroke(dp(3), stroke);
+        shape.setCornerRadius(dp(radius));
+        shape.setStroke(dp(2), stroke);
         return shape;
     }
 
@@ -291,13 +537,15 @@ public final class HomeActivity extends Activity {
         new AlertDialog.Builder(this)
                 .setTitle("Настройки")
                 .setItems(new String[]{"Настройки Android TV", "Выбрать главный экран",
-                        "Заводской экран"}, (dialog, index) -> {
+                        "Заводской экран", "Скрытые плитки"}, (dialog, index) -> {
                     if (index == 0) {
                         if (!tryStart(new Intent(Settings.ACTION_SETTINGS))) {
                             toast("Настройки Android TV недоступны");
                         }
                     } else if (index == 1) {
                         requestHome();
+                    } else if (index == 3) {
+                        showHiddenTiles();
                     } else if (!launch(STOCK_HOME, new ComponentName(STOCK_HOME,
                             STOCK_HOME + ".activity.MainActivity"))
                             && !tryStart(new Intent(Intent.ACTION_MAIN).setComponent(
@@ -382,6 +630,18 @@ public final class HomeActivity extends Activity {
 
     private int dp(float value) {
         return Math.round(value * getResources().getDisplayMetrics().density);
+    }
+
+    private static final class Tile {
+        final String id;
+        final String title;
+        final AppEntry app;
+
+        Tile(String id, String title, AppEntry app) {
+            this.id = id;
+            this.title = title;
+            this.app = app;
+        }
     }
 
     private static final class AppEntry {
