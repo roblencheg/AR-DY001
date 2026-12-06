@@ -60,6 +60,7 @@ public final class HomeActivity extends Activity {
     private static final int BACKGROUND = 0xff0c0e12;
     private static final int SURFACE = 0xff181b22;
     private static final int BLUETOOTH_REQUEST = 7;
+    private static final int GRID_COLUMNS = 5;
     private static final String[] PALETTE_NAMES = {
             "Графит", "Синий", "Зелёный", "Сливовый", "Бордовый", "Песочный"
     };
@@ -118,7 +119,7 @@ public final class HomeActivity extends Activity {
         LinearLayout shell = column();
         root.addView(shell, new FrameLayout.LayoutParams(-1, -1));
         int available = getResources().getConfiguration().screenWidthDp;
-        int inset = available < 700 ? 28 : 52;
+        int inset = available < 700 ? 20 : 30;
         shell.setPadding(dp(inset), dp(16), dp(inset), dp(12));
         shell.addView(buildHeader(), new LinearLayout.LayoutParams(-1, dp(49)));
 
@@ -132,12 +133,11 @@ public final class HomeActivity extends Activity {
 
         List<Tile> tiles = tilesFor(apps, false);
         int width = dp(Math.max(1, available - inset * 2));
-        int space = dp(12);
-        int columns = Math.max(2, Math.min(7, (width + space) / dp(125)));
-        int tileSize = Math.max(1, (width - (columns - 1) * space) / columns);
-        for (int first = 0; first < tiles.size(); first += columns) {
+        int space = dp(10);
+        int tileSize = Math.max(1, (width - (GRID_COLUMNS - 1) * space) / GRID_COLUMNS);
+        for (int first = 0; first < tiles.size(); first += GRID_COLUMNS) {
             LinearLayout line = row();
-            for (int i = first; i < Math.min(first + columns, tiles.size()); i++) {
+            for (int i = first; i < Math.min(first + GRID_COLUMNS, tiles.size()); i++) {
                 Tile tile = tiles.get(i);
                 LinearLayout.LayoutParams position = new LinearLayout.LayoutParams(tileSize, tileSize);
                 position.bottomMargin = space;
@@ -315,9 +315,9 @@ public final class HomeActivity extends Activity {
             }
         });
 
-        int artSize = Math.min(dp(49), Math.round(size * .39f));
+        int artSize = Math.min(dp(66), Math.round(size * .42f));
         if (preferences.getBoolean("monogram:" + tile.id, false)) {
-            TextView letter = label(title.substring(0, title.offsetByCodePoints(0, 1)), 29, TEXT, true);
+            TextView letter = label(title.substring(0, title.offsetByCodePoints(0, 1)), 34, TEXT, true);
             letter.setGravity(Gravity.CENTER);
             card.addView(letter, new LinearLayout.LayoutParams(artSize, artSize));
         } else if (tile.app == null) {
@@ -331,7 +331,7 @@ public final class HomeActivity extends Activity {
             card.addView(image, new LinearLayout.LayoutParams(artSize, artSize));
         }
 
-        TextView name = label(title, 14, TEXT, true);
+        TextView name = label(title, 16, TEXT, true);
         name.setGravity(Gravity.CENTER);
         name.setSingleLine(true);
         name.setEllipsize(TextUtils.TruncateAt.END);
