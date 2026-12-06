@@ -38,7 +38,7 @@
         android:banner="@drawable/launcher_art"
         android:enableOnBackInvokedCallback="false"
         android:icon="@drawable/launcher_art"
-        android:label="AR-DY001"
+        android:label="${launcherLabel}"
         android:theme="@android:style/Theme.Material.NoActionBar">
         <activity
             android:name="io.github.roblencheg.ardy001.HomeActivity"

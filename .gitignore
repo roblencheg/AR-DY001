@@ -7,3 +7,6 @@ local.properties
 *.keystore
 
 /home-relay/src/main/assets/fireplace.mp4
+
+/app/src/main/assets/fireplace-loop.webp
+/app/src/main/assets/fireplace-poster.webp

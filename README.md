@@ -59,34 +59,41 @@ $projector = 'IP_ПРОЕКТОРА:ПОРТ_ADB'
 
 ## Прошивка Newlink возвращает заводской экран по Home
 
-Для прошивок, которые напрямую запускают `com.newlink.overseaslauncher/.activity.MainActivity`, в репозитории есть отдельное приложение **AR-DY001 · Возврат Home**. Оно работает с установленным AR-DY001 0.4.0, которому сохраняются его данные и подпись. С версии 1.2.0 служба обрабатывает кнопку Home до появления заводского экрана, если прошивка передаёт событие кнопки Android. Для прошивок, которые запускают заводское окно напрямую, действует возврат при его появлении, поэтому оно может ненадолго мелькнуть. Доступ к содержимому окон отключён.
+Для прошивок, которые напрямую запускают `com.newlink.overseaslauncher/.activity.MainActivity`, в репозитории есть отдельное приложение **AR-DY001 · Возврат Home**. Home Relay 1.3.0 открывает AR-DY001 Preview, если тот установлен, или основной AR-DY001. С версии 1.2.0 служба обрабатывает кнопку Home до появления заводского экрана, если прошивка передаёт событие кнопки Android. Для прошивок, которые запускают заводское окно напрямую, действует возврат при его появлении, поэтому оно может ненадолго мелькнуть. Доступ к содержимому окон отключён.
 
 Откройте приложение **Возврат Home** и включите **Возврат Home в AR-DY001** в списке служб спецвозможностей. Если прошивка Newlink пропускает этот экран, можно включить ту же службу через уже подключённый ADB. Команды для владельца проектора сохраняют остальные службы:
 
 ```powershell
+$u = (.\adb.exe -s $projector shell am get-current-user | Out-String).Trim()
+if ($u -notmatch '^\d+$') { throw 'Не удалось определить активного пользователя Android' }
 $relay = 'io.github.roblencheg.ardhome/.HomeRelayService'
 $fullRelay = 'io.github.roblencheg.ardhome/io.github.roblencheg.ardhome.HomeRelayService'
-$raw = .\adb.exe -s $projector shell settings --user 0 get secure enabled_accessibility_services
+.\adb.exe -s $projector shell am start --user $u -n io.github.roblencheg.ardhome/.RelayActivity
+$raw = .\adb.exe -s $projector shell settings --user $u get secure enabled_accessibility_services
 if ($LASTEXITCODE -ne 0) { throw 'Не удалось прочитать список служб' }
-$services = @(($raw | Out-String).Trim() -split ':' | Where-Object { $_ -and $_ -ne 'null' })
-if ($services -notcontains $relay -and $services -notcontains $fullRelay) {
-    $services += $relay
-    .\adb.exe -s $projector shell settings --user 0 put secure enabled_accessibility_services ($services -join ':')
-    if ($LASTEXITCODE -ne 0) { throw 'Не удалось записать список служб' }
+$others = @(($raw | Out-String).Trim() -split ':' | Where-Object { $_ -and $_ -notin @('null', $relay, $fullRelay) })
+if ($others.Count) {
+    .\adb.exe -s $projector shell settings --user $u put secure enabled_accessibility_services ($others -join ':')
+} else {
+    .\adb.exe -s $projector shell settings --user $u delete secure enabled_accessibility_services
 }
-.\adb.exe -s $projector shell settings --user 0 put secure accessibility_enabled 1
+if ($LASTEXITCODE -ne 0) { throw 'Не удалось отключить Home Relay для переподключения' }
+Start-Sleep -Seconds 1
+.\adb.exe -s $projector shell settings --user $u put secure enabled_accessibility_services (($others + $relay) -join ':')
+if ($LASTEXITCODE -ne 0) { throw 'Не удалось заново включить Home Relay' }
+.\adb.exe -s $projector shell settings --user $u put secure accessibility_enabled 1
 if ($LASTEXITCODE -ne 0) { throw 'Не удалось включить спецвозможности' }
 ```
 
-Проверьте физическую кнопку Home из другого приложения и после перезагрузки. В `adb logcat -d -s ARDHomeRelay:I` сообщение с `(key)` означает прямую обработку кнопки, а `(window)` — возврат по появлению заводского экрана. Предварительный выбор главного экрана в Android для работы службы не требуется. Кнопка **Открыть заводской экран на минуту** временно приостанавливает возврат. Кнопка **Открыть AR-DY001** возобновляет его сразу. Чтобы полностью отключить возврат, выключите службу в спецвозможностях или удалите пакет `io.github.roblencheg.ardhome`.
+Проверьте физическую кнопку Home из другого приложения и после перезагрузки. В `adb logcat -d -s ARDHomeRelay:I` строка `Connected` подтверждает подключение службы, сообщение с `(key)` означает прямую обработку кнопки, а `(window)` — возврат по появлению заводского экрана. Предварительный выбор главного экрана в Android для работы службы не требуется. Кнопка **Открыть заводской экран на минуту** временно приостанавливает возврат. Кнопка **Открыть AR-DY001** возобновляет его сразу. Чтобы полностью отключить возврат, выключите службу в спецвозможностях или удалите пакет `io.github.roblencheg.ardhome`.
 
 ## Обои «Камин»
 
-В 1.2.0 камин доступен в самом помощнике и оптимизирован для декодера проектора. После обновления импортируйте его ещё раз, чтобы заменить ранее сохранённую копию. На проекторе без системного выбора файлов откройте в AR-DY001 **Обои → Импортировать видео → Камин для AR-DY001 → Установить обои**. Если доступен только один обработчик импорта, диалог «Камин» откроется сразу. Видео зацикливается при включённом пункте **Движение фона**.
+AR-DY001 Preview 0.4.1 можно установить рядом с основной версией. У Preview отдельные настройки и плитки. В первой сессии открыт встроенный фон «Камин». Он доступен в разделе **Обои** и зацикливается при включённом пункте **Движение фона**. На Android 9 и новее используется анимированный WebP. На Android 8 отображается статичный кадр. Импорт MP4 остаётся доступен, в том числе из помощника.
 
-Для сборки помощника с камином выполните `bash home-relay/prepare-fireplace.sh` (нужны curl, FFmpeg и ffprobe), затем `gradle :home-relay:assembleDebug :home-relay:testDebugUnitTest`. Готовый ролик совместимости можно поместить в `home-relay/src/main/assets/fireplace.mp4`. APK собирается в папке `home-relay/build/outputs/apk/debug/`.
+Для подготовки ресурсов запустите `bash home-relay/prepare-fireplace.sh` (нужны curl, FFmpeg с libx264 и libwebp, ffprobe). Скрипт создаёт WebP для лаунчера и MP4 для помощника. Для сборки Preview и помощника выполните `gradle -PparallelPreview :app:assembleDebug :home-relay:assembleDebug`.
 
-Источник — [Kaminfeuer](https://commons.wikimedia.org/wiki/File:Kaminfeuer.webm), автор Larvis, [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). Версия 360p в MP4 использует H.264 Baseline, 20 кадров/с и тихую аудиодорожку. Оригинальный звук заменён тишиной, на стыке добавлен плавный переход. Файл распространяется на той же лицензии.
+Источник — [Kaminfeuer](https://commons.wikimedia.org/wiki/File:Kaminfeuer.webm), автор Larvis, [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). Добавлен плавный переход в конце цикла. Анимация уменьшена до 480×270 и перекодирована в WebP без звука, из неё подготовлен статичный кадр. Версия 360p в MP4 использует H.264 Baseline и тихую аудиодорожку, оригинальный звук заменён тишиной. Эти файлы распространяются на той же лицензии.
 
 ## Возврат
 
@@ -110,5 +117,7 @@ gradle :app:assembleDebug :app:testDebugUnitTest
 Результат — `app/build/outputs/apk/debug/app-debug.apk`. Чтобы обновить уже установленную копию с сохранением настроек, следующую сборку нужно подписать тем же ключом и установить с `adb install -r`.
 
 ## Статус
+
+0.4.1 Preview — встроенный анимированный фон «Камин» и поддержка Home Relay 1.3.0. Воспроизведение и возврат из сторонних приложений нужно проверить на проекторе Newlink.
 
 0.4.0 — новый главный экран, широкие ТВ-карточки, анимированные сцены и локальные видеообои. На целевой прошивке Newlink нужно отдельно проверить декодирование MP4, файловый диалог и выбор обработчика Home.

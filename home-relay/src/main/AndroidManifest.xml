@@ -4,6 +4,7 @@
 
     <queries>
         <package android:name="io.github.roblencheg.ardy001" />
+        <package android:name="io.github.roblencheg.ardy001.preview" />
         <package android:name="com.newlink.overseaslauncher" />
     </queries>
 

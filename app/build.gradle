@@ -1,16 +1,19 @@
 plugins {
     id 'com.android.application'
 }
+def preview = providers.gradleProperty('parallelPreview').isPresent()
+
 android {
     namespace 'io.github.roblencheg.ardy001'
     compileSdk 35
 
     defaultConfig {
-        applicationId 'io.github.roblencheg.ardy001'
+        applicationId = preview ? 'io.github.roblencheg.ardy001.preview' : 'io.github.roblencheg.ardy001'
+        manifestPlaceholders = [launcherLabel: preview ? 'AR-DY001 Preview' : 'AR-DY001']
         minSdk 26
         targetSdk 34
-        versionCode 6
-        versionName '0.4.0'
+        versionCode 7
+        versionName '0.4.1'
     }
 
     compileOptions {

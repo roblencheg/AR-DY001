@@ -3,6 +3,7 @@ set -euo pipefail
 
 module_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 asset_dir="$module_dir/src/main/assets"
+launcher_asset_dir="$module_dir/../app/src/main/assets"
 work="$(mktemp -d)"
 trap 'rm -rf -- "$work"' EXIT
 source_url='https://upload.wikimedia.org/wikipedia/commons/b/be/Kaminfeuer.webm'
@@ -23,5 +24,14 @@ ffmpeg -v error -y -i "$work/original.webm" \
     -metadata comment="Source: https://commons.wikimedia.org/wiki/File:Kaminfeuer.webm | CC BY-SA 4.0: https://creativecommons.org/licenses/by-sa/4.0/ | Modified: crossfade loop, MP4 conversion, 360p, original audio replaced with silence." \
     "$work/fireplace.mp4"
 
-mkdir -p "$asset_dir"
+ffmpeg -v error -y -i "$work/original.webm" \
+    -filter_complex "[0:v]scale=480:270:flags=lanczos,format=yuv420p,split[video][head];[video]trim=start=0.75,setpts=PTS-STARTPTS,fps=12[body];[head]trim=end=0.75,setpts=PTS-STARTPTS,fps=12[first];[body][first]xfade=transition=fade:duration=0.75:offset=${offset},format=yuv420p[out]" \
+    -map '[out]' -an -c:v libwebp_anim -quality 62 -compression_level 4 -loop 0 \
+    "$work/fireplace-loop.webp"
+
+ffmpeg -v error -y -ss 0.75 -i "$work/original.webm" -frames:v 1 \
+    -vf 'scale=480:270' -an -c:v libwebp -quality 76 "$work/fireplace-poster.webp"
+
+mkdir -p "$asset_dir" "$launcher_asset_dir"
 mv -- "$work/fireplace.mp4" "$asset_dir/fireplace.mp4"
+mv -- "$work/fireplace-loop.webp" "$work/fireplace-poster.webp" "$launcher_asset_dir/"

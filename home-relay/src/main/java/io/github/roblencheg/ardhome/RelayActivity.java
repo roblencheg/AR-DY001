@@ -44,7 +44,7 @@ public final class RelayActivity extends Activity {
                 open(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)));
         button(page, "Открыть AR-DY001", () -> {
             HomeRelayService.resumeRedirects();
-            open(HomeRelayService.ardyHome());
+            open(HomeRelayService.ardyHome(this));
         });
         button(page, "Открыть заводской экран на минуту", () -> {
             HomeRelayService.allowStockForOneMinute();

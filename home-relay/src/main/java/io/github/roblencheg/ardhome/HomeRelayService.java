@@ -3,6 +3,7 @@ package io.github.roblencheg.ardhome;
 import android.accessibilityservice.AccessibilityService;
 import android.app.KeyguardManager;
 import android.content.ActivityNotFoundException;
+import android.content.Context;
 import android.content.Intent;
 import android.os.PowerManager;
 import android.os.SystemClock;
@@ -30,9 +31,15 @@ public final class HomeRelayService extends AccessibilityService {
         return SystemClock.elapsedRealtime() < allowStockUntil;
     }
 
-    static Intent ardyHome() {
+    static Intent ardyHome(Context context) {
+        Intent preview = homeIntent(RelayPolicy.TARGET_PACKAGE + ".preview");
+        return context.getPackageManager().resolveActivity(preview, 0) != null
+                ? preview : homeIntent(RelayPolicy.TARGET_PACKAGE);
+    }
+
+    private static Intent homeIntent(String packageName) {
         return new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
-                .setClassName(RelayPolicy.TARGET_PACKAGE, RelayPolicy.TARGET_ACTIVITY)
+                .setClassName(packageName, RelayPolicy.TARGET_ACTIVITY)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
     }
 
@@ -75,7 +82,7 @@ public final class HomeRelayService extends AccessibilityService {
         PowerManager power = getSystemService(PowerManager.class);
         return (keyguard == null || !keyguard.isKeyguardLocked())
                 && power != null && power.isInteractive()
-                && getPackageManager().resolveActivity(ardyHome(), 0) != null;
+                && getPackageManager().resolveActivity(ardyHome(this), 0) != null;
     }
 
     @Override public void onAccessibilityEvent(AccessibilityEvent event) {
@@ -101,7 +108,7 @@ public final class HomeRelayService extends AccessibilityService {
     private boolean launchHome(String trigger) {
         lastRedirect = SystemClock.elapsedRealtime();
         try {
-            startActivity(ardyHome());
+            startActivity(ardyHome(this));
             Log.i(LOG, "Requested AR-DY001 Home (" + trigger + ")");
             return true;
         } catch (ActivityNotFoundException | SecurityException error) {

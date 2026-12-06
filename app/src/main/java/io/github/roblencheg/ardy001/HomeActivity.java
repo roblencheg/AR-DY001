@@ -13,9 +13,12 @@ import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
 import android.graphics.Bitmap;
+import android.graphics.ImageDecoder;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.Drawable;
+import android.graphics.drawable.Animatable;
+import android.graphics.drawable.AnimatedImageDrawable;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.StateListDrawable;
 import android.net.ConnectivityManager;
@@ -44,6 +47,7 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 import java.io.IOException;
+import java.io.InputStream;
 
 import java.text.Collator;
 import java.util.ArrayList;
@@ -87,8 +91,13 @@ public final class HomeActivity extends Activity {
     private static final int VIDEO = -2;
     private static final int DEFAULT_WALLPAPER = 4;
     private static final int DENALI = 7;
+    private static final int FIREPLACE = 8;
+    private static final String FIREPLACE_LOOP = "fireplace-loop.webp";
+    private static final String FIREPLACE_POSTER = "fireplace-poster.webp";
+    private static final String ARDY_PACKAGE = "io.github.roblencheg.ardy001";
+    private static final String PREVIEW_PACKAGE = ARDY_PACKAGE + ".preview";
     private static final String[] WALLPAPER_NAMES = {
-            "Тёмный", "Графит", "Сумерки", "Лес", "Северное сияние", "Тёплый горизонт", "Морская дымка", "Денали"
+            "Тёмный", "Графит", "Сумерки", "Лес", "Северное сияние", "Тёплый горизонт", "Морская дымка", "Денали", "Камин"
     };
     private static final int[][] WALLPAPER_COLORS = {
             {BACKGROUND, BACKGROUND}, {0xff242832, 0xff0d1016},
@@ -122,6 +131,8 @@ public final class HomeActivity extends Activity {
     private boolean loadingVideoPoster;
     private boolean resumed;
     private AmbienceView ambienceView;
+    private Animatable fireplaceView;
+    private boolean hasFireplace;
     private VideoWallpaperView videoView;
     private TextView focusedTitle;
     private String searchText = "";
@@ -144,6 +155,11 @@ public final class HomeActivity extends Activity {
         super.onCreate(state);
         preferences = getSharedPreferences("launcher", MODE_PRIVATE);
         wallpaperStore = new WallpaperStore(this);
+        try (InputStream poster = getAssets().open(FIREPLACE_POSTER)) {
+            hasFireplace = poster.read() >= 0;
+        } catch (IOException ignored) {
+            hasFireplace = false;
+        }
         if (state != null) {
             focusedTile = state.getString("tile", focusedTile);
             page = Page.valueOf(state.getString("page", Page.HOME.name()));
@@ -1027,9 +1043,10 @@ public final class HomeActivity extends Activity {
         rows.addView(preview, previewPosition);
 
         int current = selectedWallpaper();
-        for (int start = 0; start < WALLPAPER_NAMES.length; start += 2) {
+        int presetCount = hasFireplace ? WALLPAPER_NAMES.length : FIREPLACE;
+        for (int start = 0; start < presetCount; start += 2) {
             LinearLayout line = row();
-            for (int i = start; i < Math.min(start + 2, WALLPAPER_NAMES.length); i++) {
+            for (int i = start; i < Math.min(start + 2, presetCount); i++) {
                 int preset = i;
                 FrameLayout option = new FrameLayout(this);
                 String name = WALLPAPER_NAMES[i];
@@ -1094,10 +1111,21 @@ public final class HomeActivity extends Activity {
                     })
                     .setNegativeButton("Закрыть", null).show();
         });
+        if (hasFireplace) {
+            preference(rows, "fireplace-credits", "Камин · Larvis", "CC BY-SA 4.0", () -> {
+                Uri source = Uri.parse("https://commons.wikimedia.org/wiki/File:Kaminfeuer.webm");
+                if (!tryStart(new Intent(Intent.ACTION_VIEW, source))) {
+                    toast("Браузер недоступен");
+                }
+            });
+        }
     }
 
     private int selectedWallpaper() {
-        return preferences.getInt("wallpaper", DEFAULT_WALLPAPER);
+        int initial = hasFireplace && getPackageName().equals(PREVIEW_PACKAGE)
+                ? FIREPLACE : DEFAULT_WALLPAPER;
+        int selection = preferences.getInt("wallpaper", initial);
+        return selection == FIREPLACE && !hasFireplace ? DEFAULT_WALLPAPER : selection;
     }
 
     private void selectWallpaper(int preset) {
@@ -1148,6 +1176,10 @@ public final class HomeActivity extends Activity {
     }
 
     private void applyPreset(FrameLayout root, int preset, boolean home) {
+        if (preset == FIREPLACE) {
+            applyFireplace(root, home);
+            return;
+        }
         if (preset == DENALI) {
             ImageView image = new ImageView(this);
             image.setImageResource(R.drawable.wallpaper_denali);
@@ -1168,6 +1200,44 @@ public final class HomeActivity extends Activity {
         }
     }
 
+    private void applyFireplace(FrameLayout root, boolean home) {
+        root.setBackgroundColor(BACKGROUND);
+        boolean motion = home && preferences.getBoolean("animate_wallpaper", true);
+        Drawable drawable = motion ? animatedFireplace() : null;
+        if (drawable == null) {
+            try (InputStream poster = getAssets().open(FIREPLACE_POSTER)) {
+                drawable = Drawable.createFromStream(poster, FIREPLACE_POSTER);
+            } catch (IOException ignored) {
+                return;
+            }
+        }
+        ImageView image = new ImageView(this);
+        image.setImageDrawable(drawable);
+        image.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        image.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        root.addView(image, new FrameLayout.LayoutParams(-1, -1));
+        if (drawable instanceof Animatable) {
+            fireplaceView = (Animatable) drawable;
+        }
+    }
+
+    private Drawable animatedFireplace() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) {
+            return null;
+        }
+        try {
+            Drawable drawable = ImageDecoder.decodeDrawable(
+                    ImageDecoder.createSource(getAssets(), FIREPLACE_LOOP));
+            if (drawable instanceof AnimatedImageDrawable) {
+                ((AnimatedImageDrawable) drawable).setRepeatCount(AnimatedImageDrawable.REPEAT_INFINITE);
+                return drawable;
+            }
+        } catch (IOException | RuntimeException ignored) {
+            // Keep the poster visible if the image decoder is unavailable.
+        }
+        return null;
+    }
+
     private void updateWallpaperMotion() {
         boolean play = resumed && page == Page.HOME && preferences.getBoolean("animate_wallpaper", true);
         if (ambienceView != null) {
@@ -1176,9 +1246,20 @@ public final class HomeActivity extends Activity {
         if (videoView != null) {
             videoView.setRunning(play);
         }
+        if (fireplaceView != null) {
+            if (play && !fireplaceView.isRunning()) {
+                fireplaceView.start();
+            } else if (!play) {
+                fireplaceView.stop();
+            }
+        }
     }
 
     private void releaseWallpaperViews() {
+        if (fireplaceView != null) {
+            fireplaceView.stop();
+            fireplaceView = null;
+        }
         if (ambienceView != null) {
             ambienceView.setRunning(false);
             ambienceView = null;
@@ -1387,7 +1468,8 @@ public final class HomeActivity extends Activity {
                 continue;
             }
             String name = info.activityInfo.packageName;
-            if (name.equals(getPackageName()) || name.equals(YOUTUBE) || name.equals(SMARTTUBE)
+            if (name.equals(ARDY_PACKAGE) || name.equals(PREVIEW_PACKAGE)
+                    || name.equals(YOUTUBE) || name.equals(SMARTTUBE)
                     || name.equals(SMARTTUBE_BETA) || name.equals(STOCK_HOME)
                     || name.equals(OFFICE_SUITE) || name.equals(OFFICE_SUITE_REGISTERED)
                     || isProjectorApp(name)) {
