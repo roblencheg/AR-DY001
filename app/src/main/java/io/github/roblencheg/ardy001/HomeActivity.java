@@ -12,12 +12,14 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
+import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.StateListDrawable;
 import android.net.ConnectivityManager;
 import android.net.Network;
+import android.net.Uri;
 import android.net.NetworkCapabilities;
 import android.os.Build;
 import android.os.Bundle;
@@ -38,16 +40,21 @@ import android.widget.TextClock;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import java.io.IOException;
+
 import java.text.Collator;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.Comparator;
+import java.util.EnumMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 public final class HomeActivity extends Activity {
     private static final String YOUTUBE = "com.google.android.youtube.tv";
@@ -68,7 +75,19 @@ public final class HomeActivity extends Activity {
     private static final int BACKGROUND = 0xff0c0e12;
     private static final int SURFACE = 0xff181b22;
     private static final int BLUETOOTH_REQUEST = 7;
-    private static final int GRID_COLUMNS = 5;
+    private static final int DEFAULT_COLUMNS = 5;
+    private static final int HOME_ROLE_REQUEST = 8;
+    private static final int WALLPAPER_REQUEST = 9;
+    private static final String[] WALLPAPER_NAMES = {"Тёмный", "Графит", "Сумерки", "Лес"};
+    private static final int[][] WALLPAPER_COLORS = {
+            {BACKGROUND, BACKGROUND}, {0xff242832, 0xff0d1016},
+            {0xff242742, 0xff101523}, {0xff1a302b, 0xff0d1516}
+    };
+    private static final String[] ICON_SIZES = {"Средние", "Крупные", "Очень крупные"};
+    private static final String[] DIM_LEVELS = {"Слабое", "Среднее", "Сильное"};
+    private static final int[] ICON_LIMIT_DP = {70, 96, 123};
+    private static final float[] ICON_RELATIVE_SIZE = {.47f, .59f, .67f};
+    private static final int[] PHOTO_DARKNESS = {83, 132, 179};
     private static final String[] PALETTE_NAMES = {
             "Графит", "Синий", "Зелёный", "Сливовый", "Бордовый", "Песочный"
     };
@@ -78,6 +97,17 @@ public final class HomeActivity extends Activity {
 
     private SharedPreferences preferences;
     private ScrollView scroll;
+    private Page page = Page.HOME;
+    private Page tileReturn = Page.HOME;
+    private Tile selectedTile;
+    private String restoreTileId;
+    private final Map<Page, String> settingsFocus = new EnumMap<>(Page.class);
+    private final ExecutorService wallpaperExecutor = Executors.newSingleThreadExecutor();
+    private WallpaperStore wallpaperStore;
+    private Bitmap wallpaper;
+    private boolean loadingWallpaper;
+    private boolean importingWallpaper;
+    private int wallpaperSelectionRevision;
     private String focusedTile = "youtube";
     private String appSnapshot;
     private HeaderIcon wifiIcon;
@@ -93,21 +123,60 @@ public final class HomeActivity extends Activity {
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
         preferences = getSharedPreferences("launcher", MODE_PRIVATE);
+        wallpaperStore = new WallpaperStore(this);
         if (state != null) {
             focusedTile = state.getString("tile", focusedTile);
+            page = Page.valueOf(state.getString("page", Page.HOME.name()));
+            tileReturn = Page.valueOf(state.getString("tileReturn", Page.HOME.name()));
+            restoreTileId = state.getString("editing");
         }
     }
 
     @Override public void onResume() {
         super.onResume();
-        List<AppEntry> apps = installedApps();
-        String snapshot = apps.toString();
-        if (scroll == null || !snapshot.equals(appSnapshot)) {
-            appSnapshot = snapshot;
-            render(apps);
+        if (restoreTileId != null) {
+            List<Tile> tiles = tilesFor(installedApps(), true);
+            int index = indexOfTile(tiles, restoreTileId);
+            selectedTile = index < 0 ? null : tiles.get(index);
+            restoreTileId = null;
         }
+        if (page == Page.HOME) {
+            List<AppEntry> apps = installedApps();
+            if (scroll == null || !apps.toString().equals(appSnapshot)) {
+                render(apps);
+            }
+        } else {
+            renderSettings();
+        }
+        loadWallpaper();
         statusHandler.removeCallbacks(statusRefresh);
         statusHandler.post(statusRefresh);
+    }
+
+    @Override protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        if (intent.hasCategory(Intent.CATEGORY_HOME) && page != Page.HOME) {
+            showPage(Page.HOME);
+        }
+    }
+
+    @Override public void onBackPressed() {
+        if (page == Page.HOME) {
+            if (!getPackageName().equals(defaultHomePackage())) {
+                super.onBackPressed();
+            }
+            return;
+        }
+        if (page == Page.POSITION) {
+            showPage(Page.TILE);
+        } else if (page == Page.TILE) {
+            showPage(tileReturn);
+        } else if (page == Page.SETTINGS) {
+            showPage(Page.HOME);
+        } else {
+            showPage(Page.SETTINGS);
+        }
     }
 
     @Override protected void onPause() {
@@ -115,14 +184,39 @@ public final class HomeActivity extends Activity {
         super.onPause();
     }
 
+    @Override protected void onDestroy() {
+        wallpaperExecutor.shutdownNow();
+        super.onDestroy();
+    }
+
     @Override protected void onSaveInstanceState(Bundle state) {
         state.putString("tile", focusedTile);
+        state.putString("page", page.name());
+        state.putString("tileReturn", tileReturn.name());
+        if (selectedTile != null) {
+            state.putString("editing", selectedTile.id);
+        }
         super.onSaveInstanceState(state);
     }
 
+    private void showPage(Page next) {
+        page = next;
+        renderCurrent();
+    }
+
+    private void renderCurrent() {
+        if (page == Page.HOME) {
+            render(installedApps());
+            loadWallpaper();
+        } else {
+            renderSettings();
+        }
+    }
+
     private void render(List<AppEntry> apps) {
+        appSnapshot = apps.toString();
         FrameLayout root = new FrameLayout(this);
-        root.setBackgroundColor(BACKGROUND);
+        applyWallpaper(root);
 
         LinearLayout shell = column();
         root.addView(shell, new FrameLayout.LayoutParams(-1, -1));
@@ -142,10 +236,11 @@ public final class HomeActivity extends Activity {
         List<Tile> tiles = tilesFor(apps, false);
         int width = dp(Math.max(1, available - inset * 2));
         int space = dp(10);
-        int tileSize = Math.max(1, (width - (GRID_COLUMNS - 1) * space) / GRID_COLUMNS);
-        for (int first = 0; first < tiles.size(); first += GRID_COLUMNS) {
+        int columns = preferences.getInt("grid_columns", DEFAULT_COLUMNS);
+        int tileSize = Math.max(1, (width - (columns - 1) * space) / columns);
+        for (int first = 0; first < tiles.size(); first += columns) {
             LinearLayout line = row();
-            for (int i = first; i < Math.min(first + GRID_COLUMNS, tiles.size()); i++) {
+            for (int i = first; i < Math.min(first + columns, tiles.size()); i++) {
                 Tile tile = tiles.get(i);
                 LinearLayout.LayoutParams position = new LinearLayout.LayoutParams(tileSize, tileSize);
                 position.bottomMargin = space;
@@ -323,9 +418,12 @@ public final class HomeActivity extends Activity {
             }
         });
 
-        int artSize = Math.min(dp(96), Math.round(size * .59f));
+        int iconSize = preferences.getInt("icon_size", 1);
+        int artSize = Math.min(dp(ICON_LIMIT_DP[iconSize]),
+                Math.round(size * ICON_RELATIVE_SIZE[iconSize]));
         if (preferences.getBoolean("monogram:" + tile.id, false)) {
             TextView letter = label(title.substring(0, title.offsetByCodePoints(0, 1)), 44, TEXT, true);
+            letter.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, artSize * .59f);
             letter.setGravity(Gravity.CENTER);
             card.addView(letter, new LinearLayout.LayoutParams(artSize, artSize));
         } else if (tile.app == null) {
@@ -339,13 +437,15 @@ public final class HomeActivity extends Activity {
             card.addView(image, new LinearLayout.LayoutParams(artSize, artSize));
         }
 
-        TextView name = label(title, 16, TEXT, true);
-        name.setGravity(Gravity.CENTER);
-        name.setSingleLine(true);
-        name.setEllipsize(TextUtils.TruncateAt.END);
-        LinearLayout.LayoutParams namePosition = new LinearLayout.LayoutParams(-1, -2);
-        namePosition.topMargin = dp(7);
-        card.addView(name, namePosition);
+        if (preferences.getBoolean("show_labels", true)) {
+            TextView name = label(title, 16, TEXT, true);
+            name.setGravity(Gravity.CENTER);
+            name.setSingleLine(true);
+            name.setEllipsize(TextUtils.TruncateAt.END);
+            LinearLayout.LayoutParams namePosition = new LinearLayout.LayoutParams(-1, -2);
+            namePosition.topMargin = dp(7);
+            card.addView(name, namePosition);
+        }
         return card;
     }
 
@@ -354,33 +454,11 @@ public final class HomeActivity extends Activity {
     }
 
     private void editTile(Tile tile) {
-        List<Tile> tiles = tilesFor(installedApps(), false);
-        int index = indexOfTile(tiles, tile.id);
-        List<String> labels = new ArrayList<>();
-        List<Runnable> actions = new ArrayList<>();
-        editOption(labels, actions, "Название", () -> editLabel(tile));
-        editOption(labels, actions, "Цвет", () -> editColor(tile));
-        editOption(labels, actions, "Значок", () -> editIcon(tile));
-        if (index > 0) {
-            editOption(labels, actions, "Влево / выше", () -> moveTile(tile, -1));
-        }
-        if (index >= 0 && index < tiles.size() - 1) {
-            editOption(labels, actions, "Вправо / ниже", () -> moveTile(tile, 1));
-        }
-        editOption(labels, actions, "Скрыть плитку", () -> setTileHidden(tile, true));
-        editOption(labels, actions, "Сбросить оформление", () -> {
-            preferences.edit().remove("label:" + tile.id).remove("color:" + tile.id)
-                    .remove("monogram:" + tile.id).apply();
-            render(installedApps());
-        });
-        new AlertDialog.Builder(this).setTitle(tileTitle(tile))
-                .setItems(labels.toArray(new String[0]), (dialog, position) -> actions.get(position).run())
-                .show();
-    }
-
-    private void editOption(List<String> labels, List<Runnable> actions, String text, Runnable action) {
-        labels.add(text);
-        actions.add(action);
+        selectedTile = tile;
+        tileReturn = page;
+        settingsFocus.remove(Page.TILE);
+        settingsFocus.remove(Page.POSITION);
+        showPage(Page.TILE);
     }
 
     private void editLabel(Tile tile) {
@@ -403,7 +481,7 @@ public final class HomeActivity extends Activity {
                         editor.putString("label:" + tile.id, name);
                     }
                     editor.apply();
-                    render(installedApps());
+                    renderCurrent();
                 }).create();
         dialog.show();
         input.requestFocus();
@@ -418,7 +496,7 @@ public final class HomeActivity extends Activity {
                         tile.app == null ? 4 : 0), (dialog, index) -> {
                     preferences.edit().putInt("color:" + tile.id, index).apply();
                     dialog.dismiss();
-                    render(installedApps());
+                    renderCurrent();
                 }).show();
     }
 
@@ -428,27 +506,29 @@ public final class HomeActivity extends Activity {
                         preferences.getBoolean("monogram:" + tile.id, false) ? 1 : 0, (dialog, index) -> {
                             preferences.edit().putBoolean("monogram:" + tile.id, index == 1).apply();
                             dialog.dismiss();
-                            render(installedApps());
+                            renderCurrent();
                         }).show();
     }
 
-    private void moveTile(Tile tile, int offset) {
-        List<Tile> all = tilesFor(installedApps(), true);
-        List<Tile> visible = tilesFor(installedApps(), false);
+    private void moveTileTo(Tile tile, int position) {
+        List<AppEntry> apps = installedApps();
+        List<Tile> visible = tilesFor(apps, false);
         int index = indexOfTile(visible, tile.id);
-        int other = index + offset;
-        if (index < 0 || other < 0 || other >= visible.size()) {
+        if (index < 0 || position < 0 || position >= visible.size() || index == position) {
             return;
         }
-        int first = indexOfTile(all, tile.id);
-        int second = indexOfTile(all, visible.get(other).id);
-        Collections.swap(all, first, second);
-        List<String> order = new ArrayList<>();
-        for (Tile item : all) {
-            order.add(item.id);
+        List<String> allIds = new ArrayList<>();
+        List<String> visibleIds = new ArrayList<>();
+        for (Tile item : tilesFor(apps, true)) {
+            allIds.add(item.id);
         }
+        for (Tile item : visible) {
+            visibleIds.add(item.id);
+        }
+        List<String> order = TileOrder.move(allIds, visibleIds, index, position);
         preferences.edit().putString("tile_order", TextUtils.join(",", order)).apply();
-        render(installedApps());
+        settingsFocus.put(Page.TILES, tile.id);
+        showPage(Page.TILE);
     }
 
     private int indexOfTile(List<Tile> tiles, String id) {
@@ -468,24 +548,6 @@ public final class HomeActivity extends Activity {
             hidden.remove(tile.id);
         }
         preferences.edit().putStringSet("hidden_tiles", hidden).apply();
-        render(installedApps());
-    }
-
-    private void showHiddenTiles() {
-        Set<String> ids = preferences.getStringSet("hidden_tiles", Collections.emptySet());
-        List<Tile> tiles = tilesFor(installedApps(), true);
-        tiles.removeIf(tile -> !ids.contains(tile.id));
-        if (tiles.isEmpty()) {
-            toast("Скрытых плиток нет");
-            return;
-        }
-        String[] names = new String[tiles.size()];
-        for (int i = 0; i < tiles.size(); i++) {
-            names[i] = tileTitle(tiles.get(i));
-        }
-        new AlertDialog.Builder(this).setTitle("Показать плитку")
-                .setItems(names, (dialog, position) -> setTileHidden(tiles.get(position), false))
-                .show();
     }
 
     private StateListDrawable selectableSurface(int color, int radius) {
@@ -542,45 +604,395 @@ public final class HomeActivity extends Activity {
     }
 
     private void showSettings() {
-        new AlertDialog.Builder(this)
-                .setTitle("Настройки")
-                .setItems(new String[]{"Настройки Android TV", "Выбрать главный экран",
-                        "Заводской экран", "Скрытые плитки", "Приложения проектора"}, (dialog, index) -> {
-                    if (index == 0) {
-                        if (!tryStart(new Intent(Settings.ACTION_SETTINGS))) {
-                            toast("Настройки Android TV недоступны");
-                        }
-                    } else if (index == 1) {
-                        requestHome();
-                    } else if (index == 3) {
-                        showHiddenTiles();
-                    } else if (index == 4) {
-                        showProjectorApps();
-                    } else if (!launch(STOCK_HOME, new ComponentName(STOCK_HOME,
-                            STOCK_HOME + ".activity.MainActivity"))
-                            && !tryStart(new Intent(Intent.ACTION_MAIN).setComponent(
-                            new ComponentName("com.newlink.nlprovision",
-                                    "com.newlink.nlprovision.MainActivity")))) {
-                        toast("Заводской экран недоступен");
+        showPage(Page.SETTINGS);
+    }
+
+    private void renderSettings() {
+        scroll = null;
+        wifiIcon = null;
+        bluetoothIcon = null;
+        if ((page == Page.TILE || page == Page.POSITION) && selectedTile == null) {
+            page = Page.TILES;
+        }
+
+        Page current = page;
+        FrameLayout backdrop = new FrameLayout(this);
+        backdrop.setBackgroundColor(BACKGROUND);
+        LinearLayout shell = column();
+        int width = getResources().getConfiguration().screenWidthDp;
+        int inset = width < 700 ? 24 : Math.max(40, (width - 900) / 2);
+        shell.setPadding(dp(inset), dp(14), dp(inset), 0);
+        backdrop.addView(shell, new FrameLayout.LayoutParams(-1, -1));
+
+        LinearLayout header = row();
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        TextView back = label("‹", 29, TEXT, true);
+        back.setTag("back");
+        back.setContentDescription("Назад");
+        back.setGravity(Gravity.CENTER);
+        back.setFocusable(true);
+        back.setBackground(selectableSurface(SURFACE, 12));
+        back.setOnClickListener(v -> onBackPressed());
+        LinearLayout.LayoutParams backPosition = new LinearLayout.LayoutParams(dp(42), dp(42));
+        backPosition.rightMargin = dp(13);
+        header.addView(back, backPosition);
+        header.addView(label(current == Page.TILE ? tileTitle(selectedTile) : current.title,
+                28, TEXT, true), new LinearLayout.LayoutParams(0, -2, 1f));
+        shell.addView(header, new LinearLayout.LayoutParams(-1, dp(50)));
+
+        ScrollView panel = new ScrollView(this);
+        panel.setVerticalScrollBarEnabled(false);
+        panel.setClipToPadding(false);
+        panel.setPadding(0, dp(10), 0, dp(18));
+        LinearLayout rows = column();
+        panel.addView(rows, new ScrollView.LayoutParams(-1, -2));
+        shell.addView(panel, new LinearLayout.LayoutParams(-1, 0, 1));
+        populateSettings(rows);
+
+        String lastFocus = settingsFocus.get(current);
+        setContentView(backdrop);
+        rows.post(() -> {
+            if (current != page) {
+                return;
+            }
+            View target = lastFocus == null ? null : rows.findViewWithTag(lastFocus);
+            for (int i = 0; target == null && i < rows.getChildCount(); i++) {
+                if (rows.getChildAt(i).isFocusable()) {
+                    target = rows.getChildAt(i);
+                }
+            }
+            if (target == null || !target.requestFocus()) {
+                back.requestFocus();
+            }
+        });
+    }
+
+    private void populateSettings(LinearLayout rows) {
+        switch (page) {
+            case SETTINGS:
+                preference(rows, "home", "Лаунчер по умолчанию", homeSummary(), () -> showPage(Page.HOME_ROLE));
+                preference(rows, "tiles", "Плитки и порядок", null, () -> showPage(Page.TILES));
+                preference(rows, "appearance", "Оформление", null, () -> showPage(Page.APPEARANCE));
+                preference(rows, "wallpaper", "Обои", wallpaperSummary(), () -> showPage(Page.WALLPAPER));
+                preference(rows, "hidden", "Скрытые плитки", null, () -> showPage(Page.HIDDEN));
+                preference(rows, "projector", "Приложения проектора", null, () -> showPage(Page.PROJECTOR));
+                preference(rows, "android", "Настройки Android TV", null,
+                        () -> openSystemSettings(Settings.ACTION_SETTINGS));
+                break;
+            case HOME_ROLE:
+                preference(rows, "default", "Назначить AR-DY001", homeSummary(), this::requestHome);
+                preference(rows, "system", "Выбор главного экрана в Android", null, this::openAndroidHomeSettings);
+                preference(rows, "stock", "Открыть заводской экран", null, this::openStockHome);
+                break;
+            case TILES:
+                addTileRows(rows, false);
+                break;
+            case HIDDEN:
+                addTileRows(rows, true);
+                break;
+            case TILE:
+                addTileSettings(rows);
+                break;
+            case POSITION:
+                addPositionRows(rows);
+                break;
+            case APPEARANCE:
+                addAppearance(rows);
+                break;
+            case WALLPAPER:
+                addWallpaperSettings(rows);
+                break;
+            case PROJECTOR:
+                for (SystemShortcut app : PROJECTOR_APPS) {
+                    preference(rows, app.label, app.label, null, () -> openProjectorApp(app));
+                }
+                break;
+            default:
+                break;
+        }
+    }
+
+    private void preference(LinearLayout rows, String id, String title, String value, Runnable action) {
+        Page current = page;
+        LinearLayout item = row();
+        item.setTag(id);
+        item.setFocusable(true);
+        item.setGravity(Gravity.CENTER_VERTICAL);
+        item.setMinimumHeight(dp(50));
+        item.setPadding(dp(15), dp(7), dp(15), dp(7));
+        item.setBackground(selectableSurface(SURFACE, 13));
+        item.setContentDescription(value == null ? title : title + ", " + value);
+        TextView name = label(title, 17, TEXT, true);
+        name.setMaxLines(2);
+        name.setEllipsize(TextUtils.TruncateAt.END);
+        item.addView(name, new LinearLayout.LayoutParams(0, -2, 1));
+        if (value != null) {
+            TextView detail = label(value, 14, MUTED, false);
+            detail.setMaxWidth(dp(230));
+            detail.setSingleLine(true);
+            detail.setEllipsize(TextUtils.TruncateAt.END);
+            LinearLayout.LayoutParams position = new LinearLayout.LayoutParams(-2, -2);
+            position.leftMargin = dp(16);
+            item.addView(detail, position);
+        }
+        item.setOnFocusChangeListener((view, focused) -> {
+            if (focused && page == current) {
+                settingsFocus.put(current, id);
+            }
+        });
+        item.setOnClickListener(v -> action.run());
+        LinearLayout.LayoutParams position = new LinearLayout.LayoutParams(-1, -2);
+        position.bottomMargin = dp(7);
+        rows.addView(item, position);
+    }
+
+    private void addTileRows(LinearLayout rows, boolean showHidden) {
+        Set<String> hidden = preferences.getStringSet("hidden_tiles", Collections.emptySet());
+        int rank = 0;
+        for (Tile tile : tilesFor(installedApps(), true)) {
+            if (hidden.contains(tile.id) == showHidden) {
+                String value = showHidden ? "Вернуть на экран" : Integer.toString(++rank);
+                preference(rows, tile.id, tileTitle(tile), value, () -> {
+                    if (showHidden) {
+                        setTileHidden(tile, false);
+                        renderSettings();
+                    } else {
+                        editTile(tile);
                     }
+                });
+            }
+        }
+        if (rows.getChildCount() == 0) {
+            rows.addView(label(showHidden ? "Скрытых плиток нет" : "Все плитки скрыты", 16, MUTED, false));
+        }
+    }
+
+    private void addTileSettings(LinearLayout rows) {
+        Tile tile = selectedTile;
+        List<Tile> visible = tilesFor(installedApps(), false);
+        int rank = indexOfTile(visible, tile.id);
+        if (rank >= 0 && visible.size() > 1) {
+            preference(rows, "position", "Переместить", (rank + 1) + " из " + visible.size(),
+                    () -> showPage(Page.POSITION));
+        }
+        preference(rows, "label", "Название", tileTitle(tile), () -> editLabel(tile));
+        preference(rows, "color", "Цвет", PALETTE_NAMES[preferences.getInt("color:" + tile.id,
+                tile.app == null ? 4 : 0)], () -> editColor(tile));
+        preference(rows, "icon", "Значок", preferences.getBoolean("monogram:" + tile.id, false)
+                ? "Первая буква" : "Стандартный", () -> editIcon(tile));
+        preference(rows, "reset", "Сбросить оформление", null, () -> {
+            preferences.edit().remove("label:" + tile.id).remove("color:" + tile.id)
+                    .remove("monogram:" + tile.id).apply();
+            renderSettings();
+        });
+        preference(rows, "hide", "Скрыть плитку", null, () -> {
+            setTileHidden(tile, true);
+            showPage(tileReturn);
+        });
+    }
+
+    private void addPositionRows(LinearLayout rows) {
+        List<Tile> visible = tilesFor(installedApps(), false);
+        int current = indexOfTile(visible, selectedTile.id);
+        for (int i = 0; i < visible.size(); i++) {
+            int position = i;
+            String value = i == current ? "Текущая" : tileTitle(visible.get(i));
+            preference(rows, "position:" + i, "Позиция " + (i + 1), value, () -> {
+                if (position == current) {
+                    showPage(Page.TILE);
+                } else {
+                    moveTileTo(selectedTile, position);
+                }
+            });
+        }
+    }
+
+    private void addAppearance(LinearLayout rows) {
+        int columns = preferences.getInt("grid_columns", DEFAULT_COLUMNS);
+        preference(rows, "columns", "Плиток в ряду", Integer.toString(columns),
+                () -> choose("Плиток в ряду", new String[]{"4", "5", "6", "7"}, columns - 4,
+                        index -> preferences.edit().putInt("grid_columns", index + 4).apply()));
+        int size = preferences.getInt("icon_size", 1);
+        preference(rows, "icon-size", "Размер значков", ICON_SIZES[size],
+                () -> choose("Размер значков", ICON_SIZES, size,
+                        index -> preferences.edit().putInt("icon_size", index).apply()));
+        boolean labels = preferences.getBoolean("show_labels", true);
+        preference(rows, "labels", "Подписи плиток", labels ? "Включены" : "Выключены", () -> {
+            preferences.edit().putBoolean("show_labels", !labels).apply();
+            renderSettings();
+        });
+    }
+
+    private void choose(String title, String[] choices, int current, java.util.function.IntConsumer save) {
+        new AlertDialog.Builder(this).setTitle(title)
+                .setSingleChoiceItems(choices, current, (dialog, index) -> {
+                    save.accept(index);
+                    dialog.dismiss();
+                    renderSettings();
                 }).show();
     }
 
-    private void showProjectorApps() {
-        String[] names = new String[PROJECTOR_APPS.length];
-        for (int i = 0; i < PROJECTOR_APPS.length; i++) {
-            names[i] = PROJECTOR_APPS[i].label;
+    private void addWallpaperSettings(LinearLayout rows) {
+        FrameLayout preview = new FrameLayout(this);
+        applyWallpaper(preview);
+        preview.setOutlineProvider(new android.view.ViewOutlineProvider() {
+            @Override public void getOutline(View view, android.graphics.Outline outline) {
+                outline.setRoundRect(0, 0, view.getWidth(), view.getHeight(), dp(13));
+            }
+        });
+        preview.setClipToOutline(true);
+        LinearLayout.LayoutParams previewPosition = new LinearLayout.LayoutParams(-1, dp(115));
+        previewPosition.bottomMargin = dp(8);
+        rows.addView(preview, previewPosition);
+        preference(rows, "photo", "Выбрать изображение", importingWallpaper ? "Загрузка…" : null,
+                this::pickWallpaper);
+        if (wallpaperStore.hasImage()) {
+            preference(rows, "custom", "Моё изображение",
+                    preferences.getInt("wallpaper", 0) < 0 ? "Выбрано" : null,
+                    () -> selectWallpaper(-1));
         }
-        new AlertDialog.Builder(this).setTitle("Приложения проектора")
-                .setItems(names, (dialog, index) -> {
-                    SystemShortcut shortcut = PROJECTOR_APPS[index];
-                    for (String packageName : shortcut.packages) {
-                        if (launch(packageName, null)) {
-                            return;
+        for (int i = 0; i < WALLPAPER_NAMES.length; i++) {
+            int preset = i;
+            String active = preferences.getInt("wallpaper", 0) == preset ? "Выбрано" : null;
+            preference(rows, "preset:" + i, WALLPAPER_NAMES[i], active, () -> selectWallpaper(preset));
+        }
+        int dim = preferences.getInt("wallpaper_dim", 1);
+        preference(rows, "dim", "Затемнение изображения", DIM_LEVELS[dim],
+                () -> choose("Затемнение изображения", DIM_LEVELS, dim,
+                        index -> preferences.edit().putInt("wallpaper_dim", index).apply()));
+    }
+
+    private void selectWallpaper(int preset) {
+        wallpaperSelectionRevision++;
+        preferences.edit().putInt("wallpaper", preset).apply();
+        renderSettings();
+        // The saved image might not be in memory after a restart.
+        loadWallpaper();
+    }
+
+    private String wallpaperSummary() {
+        int value = preferences.getInt("wallpaper", 0);
+        return value < 0 ? "Своё изображение" : WALLPAPER_NAMES[value];
+    }
+
+    private void applyWallpaper(FrameLayout root) {
+        int preset = preferences.getInt("wallpaper", 0);
+        if (preset < 0 && wallpaper != null) {
+            ImageView image = new ImageView(this);
+            image.setImageBitmap(wallpaper);
+            image.setScaleType(ImageView.ScaleType.CENTER_CROP);
+            image.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            root.addView(image, new FrameLayout.LayoutParams(-1, -1));
+            View shade = new View(this);
+            int alpha = PHOTO_DARKNESS[preferences.getInt("wallpaper_dim", 1)];
+            shade.setBackgroundColor(Color.argb(alpha, 0, 0, 0));
+            root.addView(shade, new FrameLayout.LayoutParams(-1, -1));
+        } else {
+            root.setBackground(new GradientDrawable(GradientDrawable.Orientation.TL_BR,
+                    WALLPAPER_COLORS[Math.max(0, preset)]));
+        }
+    }
+
+    @SuppressWarnings("deprecation")
+    private void pickWallpaper() {
+        if (importingWallpaper) {
+            return;
+        }
+        for (String action : new String[]{Intent.ACTION_OPEN_DOCUMENT, Intent.ACTION_GET_CONTENT}) {
+            Intent picker = new Intent(action).addCategory(Intent.CATEGORY_OPENABLE).setType("image/*");
+            try {
+                startActivityForResult(picker, WALLPAPER_REQUEST);
+                return;
+            } catch (ActivityNotFoundException | SecurityException ignored) {
+                // Some projector firmware ships without a document picker.
+            }
+        }
+        toast("На проекторе нет приложения для выбора изображения");
+    }
+
+    private void loadWallpaper() {
+        if (wallpaper != null || loadingWallpaper || preferences.getInt("wallpaper", 0) >= 0) {
+            return;
+        }
+        loadingWallpaper = true;
+        wallpaperExecutor.execute(() -> {
+            Bitmap loaded = null;
+            try {
+                loaded = wallpaperStore.load();
+            } catch (IOException ignored) {
+                // A missing file falls back to the dark background.
+            }
+            Bitmap image = loaded;
+            runOnUiThread(() -> {
+                if (!isDestroyed()) {
+                    loadingWallpaper = false;
+                    if (wallpaper == null && image != null) {
+                        wallpaper = image;
+                        if ((page == Page.HOME || page == Page.WALLPAPER)
+                                && preferences.getInt("wallpaper", 0) < 0) {
+                            renderCurrent();
                         }
                     }
-                    toast("Не удалось открыть «" + shortcut.label + "»");
-                }).show();
+                }
+            });
+        });
+    }
+
+    private void importWallpaper(Uri uri) {
+        importingWallpaper = true;
+        int selection = ++wallpaperSelectionRevision;
+        wallpaperExecutor.execute(() -> {
+            Bitmap image;
+            try {
+                image = wallpaperStore.importImage(getContentResolver(), uri);
+            } catch (IOException | RuntimeException ignored) {
+                image = null;
+            }
+            Bitmap result = image;
+            runOnUiThread(() -> {
+                if (isDestroyed()) {
+                    return;
+                }
+                importingWallpaper = false;
+                if (result == null) {
+                    toast("Не удалось открыть изображение");
+                } else {
+                    wallpaper = result;
+                    if (selection == wallpaperSelectionRevision) {
+                        preferences.edit().putInt("wallpaper", -1).apply();
+                    }
+                }
+                if (page == Page.WALLPAPER || page == Page.HOME) {
+                    renderCurrent();
+                }
+            });
+        });
+    }
+
+    @Override protected void onActivityResult(int request, int result, Intent data) {
+        super.onActivityResult(request, result, data);
+        if (request == WALLPAPER_REQUEST && result == RESULT_OK && data != null && data.getData() != null) {
+            importWallpaper(data.getData());
+        } else if (request == HOME_ROLE_REQUEST && page == Page.HOME_ROLE) {
+            renderSettings();
+        }
+    }
+
+    private void openProjectorApp(SystemShortcut app) {
+        for (String packageName : app.packages) {
+            if (launch(packageName, null)) {
+                return;
+            }
+        }
+        toast("Не удалось открыть «" + app.label + "»");
+    }
+
+    private void openStockHome() {
+        if (!launch(STOCK_HOME, new ComponentName(STOCK_HOME, STOCK_HOME + ".activity.MainActivity"))
+                && !tryStart(new Intent(Intent.ACTION_MAIN).setComponent(
+                new ComponentName("com.newlink.nlprovision", "com.newlink.nlprovision.MainActivity")))) {
+            toast("Заводской экран недоступен");
+        }
     }
 
     private boolean isProjectorApp(String packageName) {
@@ -594,22 +1006,48 @@ public final class HomeActivity extends Activity {
         return false;
     }
 
+    private String defaultHomePackage() {
+        Intent home = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME);
+        ResolveInfo result = getPackageManager().resolveActivity(home, PackageManager.MATCH_DEFAULT_ONLY);
+        return result == null || result.activityInfo == null ? "" : result.activityInfo.packageName;
+    }
+
+    private String homeSummary() {
+        String current = defaultHomePackage();
+        if (getPackageName().equals(current)) {
+            return "AR-DY001 активен";
+        }
+        if (current.equals("com.newlink.nlprovision") || current.equals(STOCK_HOME)) {
+            return "Активен заводской лаунчер";
+        }
+        return current.isEmpty() || current.equals("android") ? "Проверьте системный выбор" : current;
+    }
+
     @SuppressWarnings("deprecation")
     private void requestHome() {
+        if (getPackageName().equals(defaultHomePackage())) {
+            toast("AR-DY001 уже назначен");
+            return;
+        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             RoleManager roleManager = getSystemService(RoleManager.class);
             if (roleManager != null && roleManager.isRoleAvailable(RoleManager.ROLE_HOME)
                     && !roleManager.isRoleHeld(RoleManager.ROLE_HOME)) {
                 try {
-                    startActivityForResult(roleManager.createRequestRoleIntent(RoleManager.ROLE_HOME), 1);
+                    startActivityForResult(roleManager.createRequestRoleIntent(RoleManager.ROLE_HOME),
+                            HOME_ROLE_REQUEST);
                     return;
                 } catch (ActivityNotFoundException | SecurityException ignored) {
-                    // Some TV firmwares omit the role picker.
+                    // Fall back to the system home settings if the picker is absent.
                 }
             }
         }
+        openAndroidHomeSettings();
+    }
+
+    private void openAndroidHomeSettings() {
         if (!tryStart(new Intent(Settings.ACTION_HOME_SETTINGS))) {
-            toast("Выбор главного экрана в этой прошивке недоступен");
+            toast("Выбор главного экрана недоступен. Команда ADB есть в README.");
         }
     }
 
@@ -670,6 +1108,19 @@ public final class HomeActivity extends Activity {
 
     private int dp(float value) {
         return Math.round(value * getResources().getDisplayMetrics().density);
+    }
+
+    private enum Page {
+        HOME("Главная"), SETTINGS("Настройки"), APPEARANCE("Оформление"),
+        WALLPAPER("Обои"), TILES("Плитки и порядок"), HIDDEN("Скрытые плитки"),
+        PROJECTOR("Приложения проектора"), HOME_ROLE("Лаунчер по умолчанию"),
+        TILE("Плитка"), POSITION("Переместить плитку");
+
+        final String title;
+
+        Page(String title) {
+            this.title = title;
+        }
     }
 
     private static final class SystemShortcut {
