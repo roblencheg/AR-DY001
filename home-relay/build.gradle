@@ -1,0 +1,23 @@
+plugins {
+    id 'com.android.application'
+}
+android {
+    namespace 'io.github.roblencheg.ardhome'
+    compileSdk 35
+
+    defaultConfig {
+        applicationId 'io.github.roblencheg.ardhome'
+        minSdk 26
+        targetSdk 34
+        versionCode 1
+        versionName '1.0.0'
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_1_8
+        targetCompatibility JavaVersion.VERSION_1_8
+    }
+}
+dependencies {
+    testImplementation 'junit:junit:4.13.2'
+}

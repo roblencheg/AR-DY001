@@ -57,6 +57,26 @@ $projector = 'IP_ПРОЕКТОРА:ПОРТ_ADB'
 .\adb.exe -s $projector shell dumpsys window | Select-String 'mCurrentFocus|mFocusedApp'
 ```
 
+## Прошивка Newlink возвращает заводской экран по Home
+
+Для прошивок, которые напрямую запускают `com.newlink.overseaslauncher/.activity.MainActivity`, в репозитории есть отдельное приложение **AR-DY001 · Возврат Home**. Оно работает с установленным AR-DY001 0.4.0, которому сохраняются его данные и подпись. Служба реагирует на появление только указанного главного экрана Newlink. Она получает имя окна, доступ к содержимому окна отключён. Заводской экран может кратко появиться перед переключением.
+
+Соберите модуль командой `gradle :home-relay:assembleDebug :home-relay:testDebugUnitTest`. Выходной файл — `home-relay/build/outputs/apk/debug/home-relay-debug.apk`. Установите его по ADB, откройте приложение **Возврат Home** и включите **Возврат Home в AR-DY001** в списке служб спецвозможностей. Проверьте физическую кнопку Home из другого приложения и после перезагрузки. Предварительный выбор главного экрана в Android для работы службы не требуется.
+
+Кнопка **Открыть заводской экран на минуту** временно приостанавливает возврат. Кнопка **Открыть AR-DY001** возобновляет его сразу. Чтобы полностью отключить возврат, выключите службу в спецвозможностях или удалите пакет `io.github.roblencheg.ardhome`.
+
+## Обои «Камин»
+
+Файл `Fireplace-AR-DY001.mp4` можно скопировать через ADB:
+
+```powershell
+.\adb.exe -s $projector push .\Fireplace-AR-DY001.mp4 /sdcard/Download/Fireplace-AR-DY001.mp4
+```
+
+В AR-DY001 откройте **Обои → Импортировать видео → Download → Fireplace-AR-DY001.mp4**. Видео H.264, 1280 × 720, 24 кадра/с. Оно перекодировано в MP4, звук удалён и на стыке добавлен плавный переход.
+
+Источник — [Kaminfeuer](https://commons.wikimedia.org/wiki/File:Kaminfeuer.webm), автор Larvis, [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). Версия MP4 распространяется на той же лицензии.
+
 ## Возврат
 
 На устройстве Newlink с главным экраном `com.newlink.nlprovision/.MainActivity`:

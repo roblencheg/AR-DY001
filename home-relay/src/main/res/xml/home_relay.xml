@@ -1,0 +1,8 @@
+<accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
+    android:description="@string/service_description"
+    android:accessibilityEventTypes="typeWindowStateChanged"
+    android:accessibilityFeedbackType="feedbackGeneric"
+    android:canRetrieveWindowContent="false"
+    android:packageNames="com.newlink.overseaslauncher"
+    android:notificationTimeout="60"
+    android:settingsActivity="io.github.roblencheg.ardhome.RelayActivity" />
