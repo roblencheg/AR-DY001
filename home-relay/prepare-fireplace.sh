@@ -14,11 +14,13 @@ duration="$(ffprobe -v error -show_entries format=duration -of default=nw=1:nk=1
 offset="$(LC_ALL=C awk -v duration="$duration" 'BEGIN { printf "%.3f", duration - 1.5 }')"
 
 ffmpeg -v error -y -i "$work/original.webm" \
-    -filter_complex "[0:v]format=yuv420p,split[video][head];[video]trim=start=0.75,setpts=PTS-STARTPTS,fps=24[body];[head]trim=end=0.75,setpts=PTS-STARTPTS,fps=24[first];[body][first]xfade=transition=fade:duration=0.75:offset=${offset},format=yuv420p[out]" \
-    -map '[out]' -an -c:v libx264 -profile:v baseline -level 3.1 -crf 21 \
-    -maxrate 2200k -bufsize 4400k -preset medium -movflags +faststart \
+    -f lavfi -i anullsrc=r=44100:cl=stereo \
+    -filter_complex "[0:v]scale=640:360:flags=lanczos,format=yuv420p,split[video][head];[video]trim=start=0.75,setpts=PTS-STARTPTS,fps=20[body];[head]trim=end=0.75,setpts=PTS-STARTPTS,fps=20[first];[body][first]xfade=transition=fade:duration=0.75:offset=${offset},format=yuv420p[out]" \
+    -map '[out]' -map 1:a -c:v libx264 -profile:v baseline -level 3.0 -crf 22 \
+    -maxrate 550k -bufsize 1100k -g 20 -bf 0 -preset medium \
+    -c:a aac -b:a 32k -shortest -movflags +faststart \
     -metadata title="Kaminfeuer — AR-DY001 wallpaper loop" -metadata artist="Larvis" \
-    -metadata comment="Source: https://commons.wikimedia.org/wiki/File:Kaminfeuer.webm | CC BY-SA 4.0: https://creativecommons.org/licenses/by-sa/4.0/ | Modified: crossfade loop, MP4 conversion, audio removed." \
+    -metadata comment="Source: https://commons.wikimedia.org/wiki/File:Kaminfeuer.webm | CC BY-SA 4.0: https://creativecommons.org/licenses/by-sa/4.0/ | Modified: crossfade loop, MP4 conversion, 360p, original audio replaced with silence." \
     "$work/fireplace.mp4"
 
 mkdir -p "$asset_dir"

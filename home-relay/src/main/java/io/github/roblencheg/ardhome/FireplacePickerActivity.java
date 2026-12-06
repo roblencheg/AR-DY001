@@ -31,7 +31,7 @@ public final class FireplacePickerActivity extends Activity {
         }
 
         new AlertDialog.Builder(this).setTitle("Камин")
-                .setMessage("Видеообои · 720p · без звука")
+                .setMessage("Камин · 360p · без звука")
                 .setPositiveButton("Установить обои", (dialog, button) -> {
                     Intent result = new Intent().setDataAndType(FireplaceProvider.CLIP, FireplaceProvider.MIME)
                             .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);

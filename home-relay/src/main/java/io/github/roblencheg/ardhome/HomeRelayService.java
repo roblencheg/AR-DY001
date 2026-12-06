@@ -1,18 +1,22 @@
 package io.github.roblencheg.ardhome;
 
 import android.accessibilityservice.AccessibilityService;
+import android.app.KeyguardManager;
 import android.content.ActivityNotFoundException;
 import android.content.Intent;
 import android.os.PowerManager;
 import android.os.SystemClock;
-import android.view.accessibility.AccessibilityEvent;
 import android.util.Log;
+import android.util.SparseIntArray;
+import android.view.KeyEvent;
+import android.view.accessibility.AccessibilityEvent;
 
 public final class HomeRelayService extends AccessibilityService {
     private static volatile long allowStockUntil;
     private static final String LOG = "ARDHomeRelay";
     private long lastRedirect = -1;
     private String lastWindow;
+    private final SparseIntArray homePresses = new SparseIntArray();
 
     static void allowStockForOneMinute() {
         allowStockUntil = SystemClock.elapsedRealtime() + RelayPolicy.MANUAL_STOCK_MS;
@@ -36,6 +40,44 @@ public final class HomeRelayService extends AccessibilityService {
         Log.i(LOG, "Connected");
     }
 
+    @Override protected boolean onKeyEvent(KeyEvent event) {
+        if (event.getKeyCode() != KeyEvent.KEYCODE_HOME) {
+            return false;
+        }
+        int device = event.getDeviceId();
+        int scan = event.getScanCode();
+        if (event.getAction() == KeyEvent.ACTION_DOWN) {
+            if (event.getRepeatCount() > 0) {
+                return homePresses.get(device, -1) == scan;
+            }
+            homePresses.delete(device);
+            if (!canHandleHomeKey()) {
+                return false;
+            }
+            homePresses.put(device, scan);
+            return true;
+        }
+        if (event.getAction() != KeyEvent.ACTION_UP || homePresses.get(device, -1) != scan) {
+            return false;
+        }
+        homePresses.delete(device);
+        if (!event.isCanceled()) {
+            resumeRedirects();
+            if (!launchHome("key")) {
+                performGlobalAction(GLOBAL_ACTION_HOME);
+            }
+        }
+        return true;
+    }
+
+    private boolean canHandleHomeKey() {
+        KeyguardManager keyguard = getSystemService(KeyguardManager.class);
+        PowerManager power = getSystemService(PowerManager.class);
+        return (keyguard == null || !keyguard.isKeyguardLocked())
+                && power != null && power.isInteractive()
+                && getPackageManager().resolveActivity(ardyHome(), 0) != null;
+    }
+
     @Override public void onAccessibilityEvent(AccessibilityEvent event) {
         if (event == null || event.getEventType() != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
             return;
@@ -53,12 +95,18 @@ public final class HomeRelayService extends AccessibilityService {
             return;
         }
 
-        lastRedirect = now;
+        launchHome("window");
+    }
+
+    private boolean launchHome(String trigger) {
+        lastRedirect = SystemClock.elapsedRealtime();
         try {
             startActivity(ardyHome());
-            Log.i(LOG, "Requested AR-DY001 Home");
+            Log.i(LOG, "Requested AR-DY001 Home (" + trigger + ")");
+            return true;
         } catch (ActivityNotFoundException | SecurityException error) {
             Log.w(LOG, "AR-DY001 Home unavailable: " + error.getClass().getSimpleName());
+            return false;
         }
     }
 

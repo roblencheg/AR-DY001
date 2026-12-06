@@ -2,7 +2,9 @@
     android:description="@string/service_description"
     android:accessibilityEventTypes="typeWindowStateChanged"
     android:accessibilityFeedbackType="feedbackGeneric"
+    android:accessibilityFlags="flagRequestFilterKeyEvents"
+    android:canRequestFilterKeyEvents="true"
     android:canRetrieveWindowContent="false"
     android:packageNames="com.newlink.overseaslauncher"
-    android:notificationTimeout="60"
+    android:notificationTimeout="0"
     android:settingsActivity="io.github.roblencheg.ardhome.RelayActivity" />
