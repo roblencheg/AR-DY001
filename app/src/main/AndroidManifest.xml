@@ -19,6 +19,14 @@
         <package android:name="org.smarttube.beta" />
         <package android:name="com.newlink.nlprovision" />
         <package android:name="com.newlink.overseaslauncher" />
+        <package android:name="com.zhiying.appstore" />
+        <package android:name="com.zhiying.bluetoothmodelservice" />
+        <package android:name="com.newlink.cast" />
+        <package android:name="com.newlink.castplus" />
+        <package android:name="com.ecloud.eairplay" />
+        <package android:name="com.hisilicon.miracast" />
+        <package android:name="com.newlink.miracast" />
+        <package android:name="com.sstar.miracast" />
     </queries>
 
     <application

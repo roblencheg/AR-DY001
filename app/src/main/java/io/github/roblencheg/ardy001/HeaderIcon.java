@@ -33,7 +33,7 @@ final class HeaderIcon extends View {
 
     @Override protected void onDraw(Canvas canvas) {
         super.onDraw(canvas);
-        float desired = kind == Kind.PLAY ? 56 : 22;
+        float desired = kind == Kind.PLAY ? 79 : 22;
         float size = Math.min(Math.min(getWidth(), getHeight()),
                 desired * getResources().getDisplayMetrics().density);
         canvas.save();

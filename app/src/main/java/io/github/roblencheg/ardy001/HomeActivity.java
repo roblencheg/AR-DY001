@@ -54,6 +54,14 @@ public final class HomeActivity extends Activity {
     private static final String SMARTTUBE = "org.smarttube.stable";
     private static final String SMARTTUBE_BETA = "org.smarttube.beta";
     private static final String STOCK_HOME = "com.newlink.overseaslauncher";
+    private static final String OFFICE_SUITE = "com.mobisystems.editor.office";
+    private static final String OFFICE_SUITE_REGISTERED = OFFICE_SUITE + "_registered";
+    private static final SystemShortcut[] PROJECTOR_APPS = {
+            new SystemShortcut("Магазин приложений", "com.zhiying.appstore"),
+            new SystemShortcut("Bluetooth‑динамик", "com.zhiying.bluetoothmodelservice"),
+            new SystemShortcut("iOS Cast", "com.newlink.cast", "com.newlink.castplus", "com.ecloud.eairplay"),
+            new SystemShortcut("Miracast", "com.hisilicon.miracast", "com.newlink.miracast", "com.sstar.miracast")
+    };
     private static final int TEXT = 0xfff1f3f6;
     private static final int MUTED = 0xffa1a8b4;
     private static final int FOCUS = 0xffe6edf7;
@@ -315,9 +323,9 @@ public final class HomeActivity extends Activity {
             }
         });
 
-        int artSize = Math.min(dp(66), Math.round(size * .42f));
+        int artSize = Math.min(dp(96), Math.round(size * .59f));
         if (preferences.getBoolean("monogram:" + tile.id, false)) {
-            TextView letter = label(title.substring(0, title.offsetByCodePoints(0, 1)), 34, TEXT, true);
+            TextView letter = label(title.substring(0, title.offsetByCodePoints(0, 1)), 44, TEXT, true);
             letter.setGravity(Gravity.CENTER);
             card.addView(letter, new LinearLayout.LayoutParams(artSize, artSize));
         } else if (tile.app == null) {
@@ -336,7 +344,7 @@ public final class HomeActivity extends Activity {
         name.setSingleLine(true);
         name.setEllipsize(TextUtils.TruncateAt.END);
         LinearLayout.LayoutParams namePosition = new LinearLayout.LayoutParams(-1, -2);
-        namePosition.topMargin = dp(9);
+        namePosition.topMargin = dp(7);
         card.addView(name, namePosition);
         return card;
     }
@@ -537,7 +545,7 @@ public final class HomeActivity extends Activity {
         new AlertDialog.Builder(this)
                 .setTitle("Настройки")
                 .setItems(new String[]{"Настройки Android TV", "Выбрать главный экран",
-                        "Заводской экран", "Скрытые плитки"}, (dialog, index) -> {
+                        "Заводской экран", "Скрытые плитки", "Приложения проектора"}, (dialog, index) -> {
                     if (index == 0) {
                         if (!tryStart(new Intent(Settings.ACTION_SETTINGS))) {
                             toast("Настройки Android TV недоступны");
@@ -546,6 +554,8 @@ public final class HomeActivity extends Activity {
                         requestHome();
                     } else if (index == 3) {
                         showHiddenTiles();
+                    } else if (index == 4) {
+                        showProjectorApps();
                     } else if (!launch(STOCK_HOME, new ComponentName(STOCK_HOME,
                             STOCK_HOME + ".activity.MainActivity"))
                             && !tryStart(new Intent(Intent.ACTION_MAIN).setComponent(
@@ -554,6 +564,34 @@ public final class HomeActivity extends Activity {
                         toast("Заводской экран недоступен");
                     }
                 }).show();
+    }
+
+    private void showProjectorApps() {
+        String[] names = new String[PROJECTOR_APPS.length];
+        for (int i = 0; i < PROJECTOR_APPS.length; i++) {
+            names[i] = PROJECTOR_APPS[i].label;
+        }
+        new AlertDialog.Builder(this).setTitle("Приложения проектора")
+                .setItems(names, (dialog, index) -> {
+                    SystemShortcut shortcut = PROJECTOR_APPS[index];
+                    for (String packageName : shortcut.packages) {
+                        if (launch(packageName, null)) {
+                            return;
+                        }
+                    }
+                    toast("Не удалось открыть «" + shortcut.label + "»");
+                }).show();
+    }
+
+    private boolean isProjectorApp(String packageName) {
+        for (SystemShortcut shortcut : PROJECTOR_APPS) {
+            for (String candidate : shortcut.packages) {
+                if (candidate.equals(packageName)) {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     @SuppressWarnings("deprecation")
@@ -594,7 +632,9 @@ public final class HomeActivity extends Activity {
             }
             String name = info.activityInfo.packageName;
             if (name.equals(getPackageName()) || name.equals(YOUTUBE) || name.equals(SMARTTUBE)
-                    || name.equals(SMARTTUBE_BETA) || name.equals(STOCK_HOME)) {
+                    || name.equals(SMARTTUBE_BETA) || name.equals(STOCK_HOME)
+                    || name.equals(OFFICE_SUITE) || name.equals(OFFICE_SUITE_REGISTERED)
+                    || isProjectorApp(name)) {
                 continue;
             }
             entries.putIfAbsent(name, new AppEntry(name, info, manager));
@@ -630,6 +670,16 @@ public final class HomeActivity extends Activity {
 
     private int dp(float value) {
         return Math.round(value * getResources().getDisplayMetrics().density);
+    }
+
+    private static final class SystemShortcut {
+        final String label;
+        final String[] packages;
+
+        SystemShortcut(String label, String... packages) {
+            this.label = label;
+            this.packages = packages;
+        }
     }
 
     private static final class Tile {
